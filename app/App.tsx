@@ -6,7 +6,7 @@ import pdfIcon from './assets/material-icons/pdf.svg';
 import wordIcon from './assets/material-icons/word.svg';
 import audioIcon from './assets/material-icons/audio.svg';
 import videoIcon from './assets/material-icons/video.svg';
-import type { Asset, CanvasObject, CanvasTool, Camera, ExtensionInfo, FolderIcon, MarketplaceEntry, MarketplaceSearch, NodeKind, PaperStyle, Snapshot, TreeNode, UpdateStatus } from './types';
+import type { Asset, CanvasObject, CanvasTool, Camera, ExtensionInfo, FolderIcon, MarketplaceEntry, MarketplaceSearch, NodeKind, PaperStyle, PlatformCapabilities, Snapshot, TreeNode, UpdateStatus } from './types';
 import Canvas, { type CanvasHandle } from './Canvas';
 import MarketplacePanel from './MarketplacePanel';
 import DocumentPage from './DocumentPage';
@@ -48,6 +48,7 @@ export default function App() {
   const [dialogValue, setDialogValue] = useState('');
   const dialogResolver = useRef<((value: string | null) => void) | null>(null);
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
+  const [platform, setPlatform] = useState<PlatformCapabilities | null>(null);
   const [pageId, setPageId] = useState<string | null>(null);
   const [openTabs, setOpenTabs] = useState<string[]>([]);
   const [rightTabs, setRightTabs] = useState<string[]>([]);
@@ -116,7 +117,9 @@ export default function App() {
   }, [refreshExtensions]);
 
   useEffect(() => {
-    Promise.all([refresh(), refreshExtensions()]).then(([data]) => {
+    Promise.all([refresh(), refreshExtensions(), window.whiteboard.getPlatformCapabilities()]).then(([data, , capabilities]) => {
+      setPlatform(capabilities);
+      if (capabilities.mobile) setActivePanel(null);
       const first = data.nodes.find((node) => node.kind === 'page');
       if (first) { setPageId(first.id); setOpenTabs([first.id]); setSectionId(first.parent_id); }
       setExpanded(new Set(data.nodes.filter((node) => node.kind !== 'page').map((node) => node.id)));
@@ -681,7 +684,7 @@ export default function App() {
     catch (error) { notifyError(error); }
   }
 
-  if (!snapshot) return <div className="loading-screen"><BookOpen size={38} /><strong>Opening your workspace…</strong></div>;
+  if (!snapshot || !platform) return <div className="loading-screen"><BookOpen size={38} /><strong>Opening your workspace…</strong></div>;
   const paperStyle = snapshot.pages.find((row) => row.id === activePageId)?.paper_style ?? 'blank';
   const paperColor = activePageId && !snapshot.documentPages.some((item) => item.page_id === activePageId) ? snapshot.pages.find((row) => row.id === activePageId)?.paper_color ?? defaultPageColor : defaultPageColor;
   const toolbarActions = <>
@@ -719,11 +722,11 @@ export default function App() {
     </div>;
   };
 
-  return <div className={`app-shell ${focusMode ? 'focus-mode' : ''} ${focusMode && focusScope === 'both' ? 'focus-both' : ''}`}>
-    <header className="window-titlebar"><div className="window-logo" title="omniNote"><FileText size={17} /></div><div className="window-drag-region" data-tauri-drag-region /><div className="window-controls"><button title="Minimize" aria-label="Minimize window" onClick={() => window.whiteboard.windowAction('minimize')}><Minus size={15} /></button><button title={maximized ? 'Restore' : 'Maximize'} aria-label={maximized ? 'Restore window' : 'Maximize window'} onClick={() => window.whiteboard.windowAction('maximize').then(setMaximized)}>{maximized ? <Copy size={13} /> : <Maximize2 size={13} />}</button><button className="window-close" title="Close" aria-label="Close window" onClick={() => window.whiteboard.windowAction('close')}><X size={17} /></button></div></header>
+  return <div className={`app-shell ${platform.mobile ? 'mobile' : ''} ${focusMode ? 'focus-mode' : ''} ${focusMode && focusScope === 'both' ? 'focus-both' : ''}`}>
+    {!platform.mobile && <header className="window-titlebar"><div className="window-logo" title="omniNote"><FileText size={17} /></div><div className="window-drag-region" data-tauri-drag-region /><div className="window-controls"><button title="Minimize" aria-label="Minimize window" onClick={() => window.whiteboard.windowAction('minimize')}><Minus size={15} /></button><button title={maximized ? 'Restore' : 'Maximize'} aria-label={maximized ? 'Restore window' : 'Maximize window'} onClick={() => window.whiteboard.windowAction('maximize').then(setMaximized)}>{maximized ? <Copy size={13} /> : <Maximize2 size={13} />}</button><button className="window-close" title="Close" aria-label="Close window" onClick={() => window.whiteboard.windowAction('close')}><X size={17} /></button></div></header>}
 
     <div className="app-body">
-      <nav className="activity-rail" aria-label="Primary navigation"><button className={activePanel === 'explorer' ? 'active' : ''} title="Toggle notebooks and pages" aria-label="Toggle notebooks and pages" aria-expanded={activePanel === 'explorer'} onClick={() => setActivePanel((panel) => panel === 'explorer' ? null : 'explorer')}><BookOpen size={20} /></button><button className={activePanel === 'search' ? 'active' : ''} title="Search" aria-label="Search" aria-expanded={activePanel === 'search'} onClick={() => activePanel === 'search' ? setActivePanel('explorer') : openSearch('notebook')}><Search size={20} /></button><button className={activePanel === 'extensions' ? 'active' : ''} title="Extensions" aria-label="Extensions" aria-expanded={activePanel === 'extensions'} onClick={() => setActivePanel((panel) => panel === 'extensions' ? null : 'extensions')}><Puzzle size={20} /></button>{['available', 'downloaded'].includes(updateStatus.state) && <button className="update-trigger" title={`Install omniNote ${updateStatus.version ?? 'update'}`} aria-label={`Install update ${updateStatus.version ?? ''}`} onClick={promptUpdate}><Download size={19} /><span className="update-dot" /></button>}<button className={`settings-trigger ${activePanel === 'settings' ? 'active' : ''}`} title="Settings" aria-label="Settings" aria-expanded={activePanel === 'settings'} onClick={() => setActivePanel((panel) => panel === 'settings' ? null : 'settings')}><Settings2 size={20} /></button></nav>
+      <nav className="activity-rail" aria-label="Primary navigation"><button className={activePanel === 'explorer' ? 'active' : ''} title="Toggle notebooks and pages" aria-label="Toggle notebooks and pages" aria-expanded={activePanel === 'explorer'} onClick={() => setActivePanel((panel) => panel === 'explorer' ? null : 'explorer')}><BookOpen size={20} /></button><button className={activePanel === 'search' ? 'active' : ''} title="Search" aria-label="Search" aria-expanded={activePanel === 'search'} onClick={() => activePanel === 'search' ? setActivePanel('explorer') : openSearch('notebook')}><Search size={20} /></button>{platform.extensions && <button className={activePanel === 'extensions' ? 'active' : ''} title="Extensions" aria-label="Extensions" aria-expanded={activePanel === 'extensions'} onClick={() => setActivePanel((panel) => panel === 'extensions' ? null : 'extensions')}><Puzzle size={20} /></button>}{['available', 'downloaded'].includes(updateStatus.state) && <button className="update-trigger" title={`Install omniNote ${updateStatus.version ?? 'update'}`} aria-label={`Install update ${updateStatus.version ?? ''}`} onClick={promptUpdate}><Download size={19} /><span className="update-dot" /></button>}<button className={`settings-trigger ${activePanel === 'settings' ? 'active' : ''}`} title="Settings" aria-label="Settings" aria-expanded={activePanel === 'settings'} onClick={() => setActivePanel((panel) => panel === 'settings' ? null : 'settings')}><Settings2 size={20} /></button></nav>
       {activePanel && <aside className="notebook-sidebar" aria-label={activePanel === 'explorer' ? 'Explorer' : activePanel === 'search' ? 'Search' : activePanel === 'extensions' ? 'Extensions' : 'Settings'} style={{ width: sidebarWidth, flexBasis: sidebarWidth }}>
         {activePanel === 'explorer' ? <>
         <div className="sidebar-title"><span>EXPLORER</span><div className="sidebar-create" ref={createRef}><button className="icon-button small" title="Create" aria-label="Create notebook, folder, or page" aria-expanded={createMenuOpen} aria-haspopup="menu" onClick={() => setCreateMenuOpen((open) => !open)}><Plus size={16} /></button>{createMenuOpen && <div className="sidebar-create-menu" role="menu"><button role="menuitem" onClick={() => { setCreateMenuOpen(false); void createNode('notebook', null); }}>New notebook</button><button role="menuitem" disabled={!sectionId && !nodes.some((node) => node.kind === 'notebook')} onClick={() => { setCreateMenuOpen(false); void createNode('folder', sectionId ?? nodes.find((node) => node.kind === 'notebook')?.id ?? null); }}>New folder</button><button role="menuitem" disabled={!sectionId && !nodes.some((node) => node.kind === 'notebook')} onClick={() => { setCreateMenuOpen(false); void createNode('page', sectionId ?? nodes.find((node) => node.kind === 'notebook')?.id ?? null); }}>New page</button></div>}</div></div>

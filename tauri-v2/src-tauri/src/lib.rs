@@ -17,6 +17,15 @@ mod linux_graphics;
 
 struct WorkspaceState(Mutex<Workspace>);
 
+#[tauri::command]
+fn platform_capabilities() -> Value {
+    json!({ "mobile": cfg!(mobile), "extensions": cfg!(desktop) })
+}
+
+fn require_desktop_extensions() -> Result<(), String> {
+    if cfg!(mobile) { Err("Extensions are unavailable on mobile builds".into()) } else { Ok(()) }
+}
+
 fn parse_id(id: &str) -> Result<Uuid, String> {
     Uuid::parse_str(id).map_err(|_| "Invalid node ID".to_owned())
 }
@@ -136,17 +145,20 @@ fn export_workspace(app: tauri::AppHandle, state: State<'_, WorkspaceState>) -> 
 
 #[tauri::command]
 fn list_extensions(state: State<'_, WorkspaceState>) -> Result<Value, String> {
+    if cfg!(mobile) { return Ok(json!([])); }
     let workspace = state.0.lock().map_err(|_| "Workspace lock failed")?;
     Ok(json!(workspace.list_extensions().map_err(|error| error.to_string())?))
 }
 
 #[tauri::command]
 async fn search_marketplace(query: String) -> Result<Value, String> {
+    if cfg!(mobile) { return Ok(json!({ "configured": false, "entries": [] })); }
     marketplace::search(&query).await
 }
 
 #[tauri::command]
 async fn install_marketplace_extension(app: tauri::AppHandle, extension_id: String, version: String) -> Result<Value, String> {
+    require_desktop_extensions()?;
     let files = marketplace::download(&extension_id, &version).await?;
     app.state::<WorkspaceState>().0.lock().map_err(|_| "Workspace lock failed")?
         .install_extension(&extension_id, &files).map_err(|error| error.to_string())?;
@@ -155,30 +167,35 @@ async fn install_marketplace_extension(app: tauri::AppHandle, extension_id: Stri
 
 #[tauri::command]
 fn extension_source(state: State<'_, WorkspaceState>, extension_id: String) -> Result<String, String> {
+    require_desktop_extensions()?;
     state.0.lock().map_err(|_| "Workspace lock failed")?
         .extension_source(&extension_id).map_err(|error| error.to_string())
 }
 
 #[tauri::command]
 fn extension_resource(state: State<'_, WorkspaceState>, extension_id: String, file_name: String) -> Result<String, String> {
+    require_desktop_extensions()?;
     state.0.lock().map_err(|_| "Workspace lock failed")?
         .extension_resource(&extension_id, &file_name).map_err(|error| error.to_string())
 }
 
 #[tauri::command]
 fn enable_extension(state: State<'_, WorkspaceState>, extension_id: String, enabled: bool, permissions: Vec<String>) -> Result<(), String> {
+    require_desktop_extensions()?;
     state.0.lock().map_err(|_| "Workspace lock failed")?
         .set_extension_enabled(&extension_id, enabled, &permissions).map_err(|error| error.to_string())
 }
 
 #[tauri::command]
 fn set_extension_setting(state: State<'_, WorkspaceState>, extension_id: String, key: String, value: Value) -> Result<(), String> {
+    require_desktop_extensions()?;
     state.0.lock().map_err(|_| "Workspace lock failed")?
         .set_extension_setting(&extension_id, &key, &value).map_err(|error| error.to_string())
 }
 
 #[tauri::command]
 fn save_extension_export(app: tauri::AppHandle, name: String, bytes: Vec<u8>) -> Result<bool, String> {
+    require_desktop_extensions()?;
     if name.is_empty() || name.len() > 120 || !name.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-'))
         || bytes.is_empty() || bytes.len() > 100 * 1024 * 1024 { return Err("Invalid extension export".into()); }
     let Some(selected) = app.dialog().file().set_file_name(&name).blocking_save_file() else { return Ok(false) };
@@ -272,10 +289,10 @@ fn copy_workspace_files(source: &Path, destination: &Path, root: &Path) -> Resul
     Ok(())
 }
 
-fn open_workspace_at(local: &Path, previous: &Path) -> Result<Workspace, Box<dyn std::error::Error>> {
+fn open_workspace_at(local: &Path, previous: Option<&Path>) -> Result<Workspace, Box<dyn std::error::Error>> {
     if local.join("workspace.json").exists() { return Ok(Workspace::open(local)?); }
     if local.exists() { return Err("Local workspace directory already exists without a workspace manifest".into()); }
-    if previous.join("workspace.json").exists() {
+    if let Some(previous) = previous.filter(|path| path.join("workspace.json").exists()) {
         // Keep the old workspace intact until the copied database and manifest have been opened.
         let old = Workspace::open(previous)?;
         let staging = local.with_file_name(format!(".Default-migrate-{}", Uuid::new_v4()));
@@ -307,12 +324,12 @@ pub fn run() {
             let parent = app.path().app_local_data_dir()?.join("workspaces");
             fs::create_dir_all(&parent)?;
             let path = parent.join("Default");
-            let previous = app.path().document_dir()?.join("omniNote").join("workspaces").join("Default");
-            let workspace = open_workspace_at(&path, &previous)?;
+            let previous = app.path().document_dir().ok().map(|dir| dir.join("omniNote").join("workspaces").join("Default"));
+            let workspace = open_workspace_at(&path, previous.as_deref())?;
             app.manage(WorkspaceState(Mutex::new(workspace)));
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![load_workspace, create_node, create_document_page, rename_node, set_folder_appearance, delete_node, move_node, save_page, save_camera, set_page_style, set_page_color, import_asset_raw, read_asset, pick_assets, export_workspace, list_extensions, search_marketplace, install_marketplace_extension, extension_source, extension_resource, enable_extension, set_extension_setting, save_extension_export, open_workspace_folder, reveal_node, open_original, open_external, updates::check_for_updates, updates::prompt_to_install_update])
+        .invoke_handler(tauri::generate_handler![platform_capabilities, load_workspace, create_node, create_document_page, rename_node, set_folder_appearance, delete_node, move_node, save_page, save_camera, set_page_style, set_page_color, import_asset_raw, read_asset, pick_assets, export_workspace, list_extensions, search_marketplace, install_marketplace_extension, extension_source, extension_resource, enable_extension, set_extension_setting, save_extension_export, open_workspace_folder, reveal_node, open_original, open_external, updates::check_for_updates, updates::prompt_to_install_update])
         .run(tauri::generate_context!())
         .expect("failed to run omniNote");
 }
@@ -345,15 +362,28 @@ mod tests {
         fs::write(original.root().join("cache/old-render.png"), b"disposable").unwrap();
         drop(original);
 
-        let migrated = open_workspace_at(&local, &previous).unwrap();
+        let migrated = open_workspace_at(&local, Some(&previous)).unwrap();
         assert_eq!(migrated.id(), original_id);
         assert_eq!(migrated.list_all_nodes().unwrap()[0].id, notebook.id);
         assert!(previous.join("workspace.json").exists());
         assert!(!local.join("cache").join("old-render.png").exists());
         drop(migrated);
-        let reopened = open_workspace_at(&local, &previous).unwrap();
+        let reopened = open_workspace_at(&local, Some(&previous)).unwrap();
         assert_eq!(reopened.id(), original_id);
         drop(reopened);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn creates_workspace_without_a_documents_directory() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../..").join(".tools")
+            .join(format!("omninote-mobile-path-{}", Uuid::new_v4()));
+        let local = root.join("workspaces/Default");
+        let created = open_workspace_at(&local, None).unwrap();
+        let id = created.id();
+        drop(created);
+        assert_eq!(open_workspace_at(&local, None).unwrap().id(), id);
         fs::remove_dir_all(root).unwrap();
     }
 }

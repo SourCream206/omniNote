@@ -32,8 +32,10 @@ export interface ExtensionInfo { manifest: ExtensionManifest; enabled: boolean; 
 export interface MarketplaceEntry { id: string; name: string; summary: string; version: string; apiVersion: string; permissions: string[] }
 export interface MarketplaceSearch { configured: boolean; entries: MarketplaceEntry[] }
 export interface UpdateStatus { state: 'unavailable' | 'idle' | 'checking' | 'available' | 'downloading' | 'downloaded' | 'ignored' | 'up-to-date' | 'error'; message: string; version?: string }
+export interface PlatformCapabilities { mobile: boolean; extensions: boolean }
 
 export interface WhiteboardBridge {
+  getPlatformCapabilities(): Promise<PlatformCapabilities>;
   load(): Promise<Snapshot>;
   openWorkspaceFolder(): Promise<void>;
   revealNode(nodeId: string): Promise<void>;

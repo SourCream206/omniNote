@@ -2,7 +2,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { Image } from '@tauri-apps/api/image';
 import { readImage, readText, writeImage, writeText } from '@tauri-apps/plugin-clipboard-manager';
-import type { WhiteboardBridge, Camera, CanvasObject, NodeKind, PaperStyle, Snapshot, UpdateStatus } from './types';
+import type { WhiteboardBridge, Camera, CanvasObject, NodeKind, PaperStyle, Snapshot, UpdateStatus, PlatformCapabilities, Asset } from './types';
 
 const pendingSaves = new Map<string, Promise<void>>();
 
@@ -30,6 +30,30 @@ async function readAsset(assetId: string): Promise<Uint8Array> {
 
 export function createTauriBridge(): WhiteboardBridge {
   const appWindow = getCurrentWindow();
+  let capabilities: PlatformCapabilities = { mobile: false, extensions: true };
+  const getPlatformCapabilities = () => invoke<PlatformCapabilities>('platform_capabilities').then((result) => (capabilities = result));
+  const importAsset = (name: string, mimeType: string, bytes: Uint8Array): Promise<Asset> =>
+    invoke('import_asset_raw', bytes, { headers: { 'x-file-name': encodeURIComponent(name), 'x-mime-type': mimeType || 'application/octet-stream' } });
+  const pickMobileAssets = async (): Promise<Asset[]> => {
+    const input = document.createElement('input');
+    input.type = 'file';
+    input.multiple = true;
+    input.style.display = 'none';
+    document.body.append(input);
+    const files = new Promise<File[]>((resolve) => {
+      input.onchange = () => resolve(Array.from(input.files ?? []));
+      input.oncancel = () => resolve([]);
+    });
+    input.click();
+    const selected = await files.finally(() => input.remove());
+    if (selected.length > 50) throw new Error('Select up to 50 files at a time');
+    const imported: Asset[] = [];
+    for (const file of selected) {
+      if (file.size > 512 * 1024 * 1024) throw new Error(`${file.name} is too large to import`);
+      imported.push(await importAsset(file.name, file.type, new Uint8Array(await file.arrayBuffer())));
+    }
+    return imported;
+  };
   let closing = false;
   const flushPages = async () => {
     const pending: Promise<void>[] = [];
@@ -61,6 +85,7 @@ export function createTauriBridge(): WhiteboardBridge {
     }
   };
   return {
+    getPlatformCapabilities,
     load: () => invoke<Snapshot>('load_workspace'),
     createNode: (parentId: string | null, kind: NodeKind, title: string) => invoke('create_node', { parentId, kind, title }),
     savePage: (pageId: string, objects: CanvasObject[], camera: Camera) => saveInOrder(pageId, () => invoke('save_page', { pageId, objects, camera })),
@@ -107,8 +132,8 @@ export function createTauriBridge(): WhiteboardBridge {
     setFolderAppearance: (nodeId: string, icon, color: string) => invoke('set_folder_appearance', { nodeId, icon, color }),
     deleteNode: (nodeId: string) => invoke('delete_node', { nodeId }),
     moveNode: (nodeId: string, parentId: string | null, beforeId?: string | null) => invoke('move_node', { nodeId, parentId, beforeId: beforeId ?? null }),
-    importAsset: (name: string, mimeType: string, bytes: Uint8Array) => invoke('import_asset_raw', bytes, { headers: { 'x-file-name': encodeURIComponent(name), 'x-mime-type': mimeType || 'application/octet-stream' } }),
-    pickAssets: () => invoke('pick_assets'),
+    importAsset,
+    pickAssets: () => capabilities.mobile ? pickMobileAssets() : invoke('pick_assets'),
     readAsset,
     copyImage: async (assetId: string) => {
       const bytes = await readAsset(assetId);

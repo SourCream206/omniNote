@@ -464,6 +464,13 @@ body { color:var(--ui-text); background:var(--ui-bg); }
 .editor-panes.drag-split-preview::after { content:""; position:absolute; inset:0 0 0 50%; background:color-mix(in srgb,var(--ui-accent) 12%,transparent); border:2px solid var(--ui-accent); pointer-events:none; z-index:30; }
 .focus-mode .editor-tabs-row, .focus-mode .workspace-toolbar { display:none; }
 @media print { .editor-tabs-row, .workspace-toolbar { display:none !important; } }
+@media (max-width: 700px) {
+  .app-shell.mobile { padding-top: env(safe-area-inset-top); padding-bottom: env(safe-area-inset-bottom); }
+  .app-shell.mobile .app-body { position: relative; padding-left: env(safe-area-inset-left); padding-right: env(safe-area-inset-right); }
+  .app-shell.mobile .notebook-sidebar { position: absolute; z-index: 40; top: 0; bottom: 0; left: calc(49px + env(safe-area-inset-left)); width: min(82vw, 380px) !important; min-width: 0; max-width: none; box-shadow: 8px 0 24px #0002; }
+  .app-shell.mobile .sidebar-width-resizer { display: none; }
+  .app-shell.mobile .editor-area { min-width: 0; }
+}
 @media print {
   .activity-rail,.notebook-sidebar,.canvas-toolbar,.rich-toolbar,.canvas-zoom,.canvas-status,.focus-controls,.focus-exit { display:none !important; }
   .app-shell,.app-body,.editor-area,.editor-panes,.editor-pane,.canvas-shell,.canvas-viewport { width:100% !important; height:auto !important; min-height:0 !important; overflow:visible !important; border:0 !important; box-shadow:none !important; }
