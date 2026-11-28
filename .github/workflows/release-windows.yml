@@ -21,7 +21,7 @@ jobs:
             bundles: appimage,deb,rpm
             target: ''
           - runner: macos-latest
-            bundles: dmg
+            bundles: app,dmg
             target: --target universal-apple-darwin
     runs-on: ${{ matrix.runner }}
     steps:
