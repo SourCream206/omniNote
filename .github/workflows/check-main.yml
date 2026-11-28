@@ -1,0 +1,29 @@
+name: Check main
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: 'tauri-v2/src-tauri -> target'
+      - run: npm ci
+      - run: npm ci --prefix tauri-v2
+      - run: npm test
+      - run: npm run build:tauri
+      - run: cargo test --manifest-path crates/workspace-core/Cargo.toml --locked
+      - run: cargo test --manifest-path tauri-v2/src-tauri/Cargo.toml --lib --locked
