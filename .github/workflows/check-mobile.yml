@@ -1,0 +1,59 @@
+name: Check mobile builds
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/check-mobile.yml
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: android
+            runner: ubuntu-24.04
+            rust-target: aarch64-linux-android
+          - platform: ios
+            runner: macos-latest
+            rust-target: aarch64-apple-ios
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.rust-target }}
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: 'tauri-v2/src-tauri -> target'
+      - uses: actions/setup-java@v4
+        if: matrix.platform == 'android'
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Select Android NDK
+        if: matrix.platform == 'android'
+        run: echo "NDK_HOME=$ANDROID_NDK_HOME" >> "$GITHUB_ENV"
+      - name: Ensure XcodeGen is available
+        if: matrix.platform == 'ios'
+        run: command -v xcodegen || brew install xcodegen
+      - run: npm ci
+      - run: npm ci --prefix tauri-v2
+      - name: Generate native project
+        run: npm --prefix tauri-v2 run tauri -- ${{ matrix.platform }} init --ci --skip-targets-install
+      - name: Build Android APK
+        if: matrix.platform == 'android'
+        run: npm --prefix tauri-v2 run tauri -- android build --ci --debug --apk --target aarch64
+      - name: Build unsigned iOS archive
+        if: matrix.platform == 'ios'
+        run: npm --prefix tauri-v2 run tauri -- ios build --ci --debug --target aarch64 --no-sign --archive-only
