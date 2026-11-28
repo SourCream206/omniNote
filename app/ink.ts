@@ -4,14 +4,16 @@ import type { CanvasObject, InkPoint } from './types';
 export function inkPath(points: InkPoint[], width: number) {
   if (!points.length) return '';
   const outline = getStroke(points.map((point) => [point.x, point.y, point.pressure]), {
-    size: width, thinning: 0.65, smoothing: 0.5, streamline: 0.45,
-    simulatePressure: false, start: { cap: true }, end: { cap: true },
+    size: width, thinning: 0.65, smoothing: 0.5, streamline: 0,
+    simulatePressure: false, last: true, start: { cap: true }, end: { cap: true },
   });
   if (!outline.length) return '';
-  const d = [`M ${outline[0][0]} ${outline[0][1]}`];
-  for (let index = 1; index < outline.length - 1; index++) {
+  const last = outline[outline.length - 1];
+  const first = outline[0];
+  const d = [`M ${(last[0] + first[0]) / 2} ${(last[1] + first[1]) / 2}`];
+  for (let index = 0; index < outline.length; index++) {
     const current = outline[index];
-    const next = outline[index + 1];
+    const next = outline[(index + 1) % outline.length];
     d.push(`Q ${current[0]} ${current[1]} ${(current[0] + next[0]) / 2} ${(current[1] + next[1]) / 2}`);
   }
   d.push('Z');
