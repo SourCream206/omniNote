@@ -2,7 +2,9 @@
 
 **DOWNLOAD HERE:** [https://sourcream206.github.io/omniNote/](https://sourcream206.github.io/omniNote/)
 
-On Arch Linux, download the `.pkg.tar.zst` file and install it with `sudo pacman -U` followed by the file's full path. For example, if you downloaded v0.1.11 to Downloads, run `sudo pacman -U "$HOME/Downloads/omninote-bin-0.1.11-1-x86_64.pkg.tar.zst"`. Replace the filename with the version you downloaded.
+On Arch Linux, download the `.pkg.tar.zst` file and install it with `sudo pacman -U` followed by the file's full path. For example, if you downloaded v0.1.12 to Downloads, run `sudo pacman -U "$HOME/Downloads/omninote-bin-0.1.12-1-x86_64.pkg.tar.zst"`. Replace the filename with the version you downloaded.
+
+The macOS download is a universal DMG for Apple Silicon and Intel. It is ad hoc signed but not notarized; macOS may require you to allow it in **System Settings → Privacy & Security** on first launch.
 
 On Linux virtual machines, omniNote uses WebKitGTK's compatibility renderer to prevent blank or flashing canvas areas. If detection misses your VM, launch with `OMNINOTE_GRAPHICS_COMPAT=1 omniNote`; use `OMNINOTE_GRAPHICS_COMPAT=0 omniNote` to keep the normal renderer.
 
@@ -43,7 +45,7 @@ Installed extensions live in the workspace's `extensions/` directory. The Extens
 
 ## Current limits and testing
 
-Windows and Linux installers and in-app updates are documented in [docs/DISTRIBUTION.md](docs/DISTRIBUTION.md). The download page selects the latest published release.
+Windows, Linux, and macOS downloads and in-app updates are documented in [docs/DISTRIBUTION.md](docs/DISTRIBUTION.md). The download page selects the latest published release.
 
 PDF document tabs, embedded previews, and annotation printouts have no fixed page-count cutoff: they lay out the complete file and render nearby pages as needed. A 300-page PDF is used in the Ink Lab; larger files may still be limited by memory or import size. Dragging a file into the Explorer is limited to 100 MiB per file. XLSX previews show up to 200 rows and 30 cells per sheet; PPTX shows text and links rather than the full slide design. DOCX previews reflect the built-in renderer and may differ from Word pagination. Audio/video playback depends on the platform webview's codec support; **Open original** uses the default local app. Link support depends on each previewer and should be checked against real documents. Search covers page titles, notes, and file names in the current tab or notebook. OCR, sync, and account support are outside phase 1.
 

@@ -16,8 +16,13 @@ jobs:
         include:
           - runner: windows-latest
             bundles: nsis
+            target: ''
           - runner: ubuntu-22.04
             bundles: appimage,deb,rpm
+            target: ''
+          - runner: macos-latest
+            bundles: dmg
+            target: --target universal-apple-darwin
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v4
@@ -26,6 +31,8 @@ jobs:
           node-version: '24'
           cache: npm
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ runner.os == 'macOS' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
       - uses: swatinem/rust-cache@v2
         with:
           workspaces: 'tauri-v2/src-tauri -> target'
@@ -51,6 +58,7 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          APPLE_SIGNING_IDENTITY: ${{ runner.os == 'macOS' && '-' || '' }}
         with:
           projectPath: tauri-v2
           tagName: ${{ github.ref_name }}
@@ -59,7 +67,14 @@ jobs:
           generateReleaseNotes: true
           uploadUpdaterJson: true
           updaterJsonPreferNsis: true
-          args: --bundles ${{ matrix.bundles }}
+          args: ${{ matrix.target }} --bundles ${{ matrix.bundles }}
+      - name: Verify macOS disk image
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          dmg="$(find tauri-v2/src-tauri/target/universal-apple-darwin/release/bundle/dmg -maxdepth 1 -name '*.dmg' -print -quit)"
+          test -n "$dmg"
+          hdiutil verify "$dmg"
       - name: Verify Linux desktop launcher
         if: runner.os == 'Linux'
         shell: bash
@@ -160,10 +175,13 @@ jobs:
           grep -Eq '\.exe$' "$RUNNER_TEMP/assets.txt"
           grep -Eq '\.exe\.sig$' "$RUNNER_TEMP/assets.txt"
           grep -Eq '\.AppImage$' "$RUNNER_TEMP/assets.txt"
+          grep -Eq '\.dmg$' "$RUNNER_TEMP/assets.txt"
+          grep -Eq '\.app\.tar\.gz$' "$RUNNER_TEMP/assets.txt"
+          grep -Eq '\.app\.tar\.gz\.sig$' "$RUNNER_TEMP/assets.txt"
           grep -Eq '\.pkg\.tar\.zst$' "$RUNNER_TEMP/assets.txt"
           grep -Eq '\.pkg\.tar\.zst\.sig$' "$RUNNER_TEMP/assets.txt"
           gh release download "$GITHUB_REF_NAME" --pattern latest.json --dir "$RUNNER_TEMP" --clobber
-          jq -e '(.platforms | keys | any(startswith("windows"))) and (.platforms | keys | any(startswith("linux"))) and (.platforms["linux-x86_64-arch"].signature | length > 0)' "$RUNNER_TEMP/latest.json"
+          jq -e '(.platforms | keys | any(startswith("windows"))) and (.platforms | keys | any(startswith("linux"))) and (.platforms["linux-x86_64-arch"].signature | length > 0) and (.platforms["darwin-aarch64"].signature | length > 0) and (.platforms["darwin-x86_64"].signature | length > 0)' "$RUNNER_TEMP/latest.json"
       - name: Publish complete release
         env:
           GH_TOKEN: ${{ github.token }}

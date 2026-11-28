@@ -53,6 +53,10 @@
           <div><h2>Windows installer</h2><p id="version-label">Checking latest release…</p></div>
           <a id="download-link" class="download" href="https://github.com/SourCream206/omniNote/releases/latest"><svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 3v12m0 0 4-4m-4 4-4-4M4 18v3h16v-3" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg><span id="download-label">View Windows download</span></a>
         </div>
+        <div class="download-row" id="macos-row" hidden>
+          <div><h2>macOS preview</h2><p id="macos-version">Apple Silicon + Intel · first launch may need approval</p></div>
+          <a id="macos-download" class="download" href="#" hidden>Download .dmg</a>
+        </div>
         <div class="download-row" id="linux-row" hidden>
           <div><h2>Linux</h2><p id="linux-version">x86_64</p></div>
           <div class="linux-links">
@@ -78,6 +82,13 @@
           document.getElementById('download-link').href = installer.browser_download_url;
           document.getElementById('download-label').textContent = 'Download for Windows';
           document.getElementById('version-label').textContent = `Version ${version} · .exe`;
+        }
+        const macos = release.assets.find((asset) => /^omniNote.*\.dmg$/i.test(asset.name) && asset.name.includes(version));
+        if (macos) {
+          document.getElementById('macos-download').href = macos.browser_download_url;
+          document.getElementById('macos-download').hidden = false;
+          document.getElementById('macos-version').textContent = `Version ${version} · Apple Silicon + Intel · first launch may need approval`;
+          document.getElementById('macos-row').hidden = false;
         }
         const linuxAssets = [
           ['linux-deb', /\.deb$/], ['linux-rpm', /\.rpm$/],

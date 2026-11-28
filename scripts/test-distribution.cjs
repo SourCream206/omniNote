@@ -23,4 +23,8 @@ assert.ok(pngName, 'AppImage needs a PNG bundle icon');
 const png = fs.readFileSync(path.join(__dirname, '..', 'tauri-v2', 'src-tauri', pngName));
 assert.equal(png.subarray(0, 8).toString('hex'), '89504e470d0a1a0a');
 assert.equal(png.readUInt32BE(16), png.readUInt32BE(20), 'AppImage icon must be square');
+const icnsName = tauri.bundle.icon.find((name) => name.endsWith('.icns'));
+assert.ok(icnsName, 'macOS bundle needs an ICNS icon');
+const icns = fs.readFileSync(path.join(__dirname, '..', 'tauri-v2', 'src-tauri', icnsName));
+assert.equal(icns.subarray(0, 4).toString(), 'icns', 'macOS icon must be an ICNS file');
 console.log('Distribution address checks passed');

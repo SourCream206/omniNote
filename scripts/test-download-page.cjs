@@ -20,7 +20,7 @@ async function checkRelease(assets, expected, version = '0.0.9') {
     assert.equal(elements.get(id)?.hidden, false, `${id} should be visible`);
     assert.match(elements.get(id)?.href ?? '', /^https:\/\/example\.test\//);
   }
-  for (const id of ['linux-deb', 'linux-rpm', 'linux-arch', 'linux-portable'].filter((id) => !expected.includes(id))) {
+  for (const id of ['macos-download', 'linux-deb', 'linux-rpm', 'linux-arch', 'linux-portable'].filter((id) => !expected.includes(id))) {
     assert.notEqual(elements.get(id)?.hidden, false, `${id} should stay hidden`);
   }
   assert.equal(elements.get('download-link')?.href, `https://example.test/${assets[0]}`);
@@ -42,5 +42,9 @@ checkRelease([
     'omniNote-0.1.5-1.x86_64.rpm', 'omniNote_0.1.5_amd64.AppImage',
     'omninote-bin-0.1.5-1-x86_64.pkg.tar.zst',
   ], ['linux-deb', 'linux-rpm', 'linux-arch', 'linux-portable'], '0.1.5'))
+  .then(() => checkRelease([
+    'omniNote_0.1.12_x64-setup.exe', 'omniNote_0.1.12_universal.dmg',
+    'omniNote_0.1.12_amd64.deb',
+  ], ['macos-download', 'linux-deb'], '0.1.12'))
   .then(() => console.log('Download page release links passed'))
   .catch((error) => { console.error(error); process.exitCode = 1; });
