@@ -12,6 +12,7 @@ import MarketplacePanel from './MarketplacePanel';
 import DocumentPage from './DocumentPage';
 import SearchPanel from './SearchPanel';
 import NewTabPage from './NewTabPage';
+import SpotifyControls, { SPOTIFY_EXTENSION, SPOTIFY_OPEN_COMMAND, SPOTIFY_PERMISSION } from './SpotifyControls';
 import KeybindingsSection from './KeybindingsSection';
 import { commandForEvent, DEFAULT_BINDINGS, eventToShortcut, isTypingTarget, readKeybindings, toolForCommand, type KeybindingCommand } from './keybindings';
 import { readMousePanButton, type MousePanButton } from './mouseControls';
@@ -60,7 +61,7 @@ export default function App() {
   const [searchMode, setSearchMode] = useState<'tab' | 'notebook'>('tab');
   const [searchQuery, setSearchQuery] = useState('');
   const [searchFocusToken, setSearchFocusToken] = useState(0);
-  const [pendingSearchTarget, setPendingSearchTarget] = useState<{ pageId: string; objectId: string } | null>(null);
+  const [pendingSearchTarget, setPendingSearchTarget] = useState<SearchHit | null>(null);
   const [maximized, setMaximized] = useState(true);
   const [toolbarHost, setToolbarHost] = useState<HTMLDivElement | null>(null);
   const [tabDrop, setTabDrop] = useState<TabDrop | null>(null);
@@ -74,6 +75,8 @@ export default function App() {
   const [openTreeMenuId, setOpenTreeMenuId] = useState<string | null>(null);
   const [createMenuOpen, setCreateMenuOpen] = useState(false);
   const [activePanel, setActivePanel] = useState<'explorer' | 'search' | 'extensions' | 'settings' | null>('explorer');
+  const [spotifyOpen, setSpotifyOpen] = useState(false);
+  const closeSpotify = useCallback(() => setSpotifyOpen(false), []);
   useEffect(() => { setCreateMenuOpen(false); }, [activePanel]);
   const [theme, setTheme] = useState<ThemeId>(readTheme);
   const [accentColor, setAccentColor] = useState(() => localStorage.getItem('omninote.accentColor') ?? '');
@@ -510,8 +513,8 @@ export default function App() {
   }
 
   function openSearchHit(hit: SearchHit) {
-    openPage(hit.pageId, nodes.find((node) => node.id === hit.pageId)?.parent_id ?? null);
-    if (hit.objectId) setPendingSearchTarget({ pageId: hit.pageId, objectId: hit.objectId });
+    if (hit.pageId !== activePageId) openPage(hit.pageId, nodes.find((node) => node.id === hit.pageId)?.parent_id ?? null);
+    setPendingSearchTarget(hit.objectId || hit.inkBounds ? { ...hit } : null);
   }
 
   function closeTab(targetId: string, pane: 0 | 1) {
@@ -541,17 +544,20 @@ export default function App() {
     if (!pendingSearchTarget || activePageId !== pendingSearchTarget.pageId) return;
     const frame = requestAnimationFrame(() => {
       const canvas = activePane === 1 ? splitCanvasRef.current : canvasRef.current;
-      if (canvas?.focusObject(pendingSearchTarget.objectId)) setPendingSearchTarget(null);
+      const { inkBounds, objectId } = pendingSearchTarget;
+      const focused = inkBounds ? canvas?.focusInk(inkBounds) : objectId && canvas?.focusObject(objectId);
+      if (focused) setPendingSearchTarget(null);
     });
     return () => cancelAnimationFrame(frame);
   }, [pendingSearchTarget, activePageId, activePane]);
 
   useEffect(() => {
     const onShortcut = (event: KeyboardEvent) => {
-      if (event.defaultPrevented || event.repeat || event.isComposing || dialogRequest || isTypingTarget(event.target)) return;
+      if (event.defaultPrevented || event.repeat || event.isComposing || dialogRequest) return;
       if ((event.target as Element | null)?.closest?.('[data-shortcut-capture]')) return;
       const canvas = activePane === 1 ? splitCanvasRef.current : canvasRef.current;
       const command = commandForEvent(event, keybindings);
+      if (command !== 'search.tab' && command !== 'search.notebook' && isTypingTarget(event.target)) return;
       if (!command) {
         if (canvas && keybindings['edit.paste'] !== 'Mod+V' && eventToShortcut(event) === 'Mod+V') {
           event.preventDefault(); event.stopPropagation();
@@ -633,7 +639,9 @@ export default function App() {
   }
 
   async function runExtension(commandId: string, context?: unknown): Promise<boolean> {
-    const extension = extensions.find((item) => item.enabled && item.manifest.contributes.commands?.some((command) => command.id === commandId));
+    const extension = extensions.find((item) => item.enabled
+      && (commandId !== SPOTIFY_OPEN_COMMAND || item.manifest.id === SPOTIFY_EXTENSION)
+      && item.manifest.contributes.commands?.some((command) => command.id === commandId));
     if (!extension) return false;
     try {
       const source = await window.whiteboard.extensionSource(extension.manifest.id);
@@ -649,6 +657,12 @@ export default function App() {
           const message = event.data;
           if (message?.requestId !== requestId) return;
           try {
+            if (message.type === 'spotify.open' && commandId === SPOTIFY_OPEN_COMMAND && platform?.spotifyPlayback
+              && extension.manifest.id === SPOTIFY_EXTENSION && extension.grantedPermissions.includes(SPOTIFY_PERMISSION)) {
+              setSpotifyOpen(true);
+              finish(true);
+              return;
+            }
             if (message.type === 'canvas.insertText' && extension.grantedPermissions.includes('canvas.write') && typeof message.text === 'string') (activePane === 1 ? splitCanvasRef.current : canvasRef.current)?.insertText(message.text.slice(0, 10000));
             else if (message.type === 'canvas.insertObject' && extension.grantedPermissions.includes('canvas.write') && extension.manifest.contributes.canvasObjectTypes?.some((entry) => entry.type === message.objectType)) (activePane === 1 ? splitCanvasRef.current : canvasRef.current)?.insertExtensionObject(extension.manifest.id, message.objectType, message.data);
             else if (message.type === 'export.writeFile' && extension.grantedPermissions.includes('export.write') && typeof message.name === 'string') await window.whiteboard.saveExtensionExport(message.name, new Uint8Array(message.bytes));
@@ -666,10 +680,14 @@ export default function App() {
   async function toggleExtension(item: ExtensionInfo, enabled: boolean) {
     try {
       if (enabled && item.manifest.permissions.length) {
-        const approved = await ask(`Enable ${item.manifest.name}`, '', 'Enable', 'confirm', `Grant: ${item.manifest.permissions.join(', ')}?`);
+        const permissionMessage = item.manifest.id === SPOTIFY_EXTENSION
+          ? 'Allow omniNote to show the current track and control Spotify playback?'
+          : `Grant: ${item.manifest.permissions.join(', ')}?`;
+        const approved = await ask(`Enable ${item.manifest.name}`, '', 'Enable', 'confirm', permissionMessage);
         if (!approved) return;
       }
       await window.whiteboard.enableExtension(item.manifest.id, enabled, enabled ? item.manifest.permissions : []);
+      if (item.manifest.id === SPOTIFY_EXTENSION && !enabled) closeSpotify();
       await refreshExtensions();
     } catch (error) { notifyError(error); }
   }
@@ -685,6 +703,8 @@ export default function App() {
   }
 
   if (!snapshot || !platform) return <div className="loading-screen"><BookOpen size={38} /><strong>Opening your workspace…</strong></div>;
+  const spotifyEnabled = platform.spotifyPlayback && extensions.some((item) => item.manifest.id === SPOTIFY_EXTENSION
+    && item.enabled && item.grantedPermissions.includes(SPOTIFY_PERMISSION));
   const paperStyle = snapshot.pages.find((row) => row.id === activePageId)?.paper_style ?? 'blank';
   const paperColor = activePageId && !snapshot.documentPages.some((item) => item.page_id === activePageId) ? snapshot.pages.find((row) => row.id === activePageId)?.paper_color ?? defaultPageColor : defaultPageColor;
   const toolbarActions = <>
@@ -723,11 +743,12 @@ export default function App() {
   };
 
   return <div className={`app-shell ${platform.mobile ? 'mobile' : ''} ${focusMode ? 'focus-mode' : ''} ${focusMode && focusScope === 'both' ? 'focus-both' : ''}`}>
+    {spotifyEnabled && <SpotifyControls open={spotifyOpen} onOpen={() => void runExtension(SPOTIFY_OPEN_COMMAND)} onClose={closeSpotify} />}
     {!platform.mobile && <header className="window-titlebar"><div className="window-logo" title="omniNote"><FileText size={17} /></div><div className="window-drag-region" data-tauri-drag-region /><div className="window-controls"><button title="Minimize" aria-label="Minimize window" onClick={() => window.whiteboard.windowAction('minimize')}><Minus size={15} /></button><button title={maximized ? 'Restore' : 'Maximize'} aria-label={maximized ? 'Restore window' : 'Maximize window'} onClick={() => window.whiteboard.windowAction('maximize').then(setMaximized)}>{maximized ? <Copy size={13} /> : <Maximize2 size={13} />}</button><button className="window-close" title="Close" aria-label="Close window" onClick={() => window.whiteboard.windowAction('close')}><X size={17} /></button></div></header>}
 
     <div className="app-body">
       <nav className="activity-rail" aria-label="Primary navigation"><button className={activePanel === 'explorer' ? 'active' : ''} title="Toggle notebooks and pages" aria-label="Toggle notebooks and pages" aria-expanded={activePanel === 'explorer'} onClick={() => setActivePanel((panel) => panel === 'explorer' ? null : 'explorer')}><BookOpen size={20} /></button><button className={activePanel === 'search' ? 'active' : ''} title="Search" aria-label="Search" aria-expanded={activePanel === 'search'} onClick={() => activePanel === 'search' ? setActivePanel('explorer') : openSearch('notebook')}><Search size={20} /></button>{platform.extensions && <button className={activePanel === 'extensions' ? 'active' : ''} title="Extensions" aria-label="Extensions" aria-expanded={activePanel === 'extensions'} onClick={() => setActivePanel((panel) => panel === 'extensions' ? null : 'extensions')}><Puzzle size={20} /></button>}{['available', 'downloaded'].includes(updateStatus.state) && <button className="update-trigger" title={`Install omniNote ${updateStatus.version ?? 'update'}`} aria-label={`Install update ${updateStatus.version ?? ''}`} onClick={promptUpdate}><Download size={19} /><span className="update-dot" /></button>}<button className={`settings-trigger ${activePanel === 'settings' ? 'active' : ''}`} title="Settings" aria-label="Settings" aria-expanded={activePanel === 'settings'} onClick={() => setActivePanel((panel) => panel === 'settings' ? null : 'settings')}><Settings2 size={20} /></button></nav>
-      {activePanel && <aside className="notebook-sidebar" aria-label={activePanel === 'explorer' ? 'Explorer' : activePanel === 'search' ? 'Search' : activePanel === 'extensions' ? 'Extensions' : 'Settings'} style={{ width: sidebarWidth, flexBasis: sidebarWidth }}>
+      {activePanel && <aside className={`notebook-sidebar${activePanel === 'search' ? ' workspace-search-sidebar' : ''}`} aria-label={activePanel === 'explorer' ? 'Explorer' : activePanel === 'search' ? 'Search' : activePanel === 'extensions' ? 'Extensions' : 'Settings'} style={{ width: sidebarWidth, flexBasis: sidebarWidth }}>
         {activePanel === 'explorer' ? <>
         <div className="sidebar-title"><span>EXPLORER</span><div className="sidebar-create" ref={createRef}><button className="icon-button small" title="Create" aria-label="Create notebook, folder, or page" aria-expanded={createMenuOpen} aria-haspopup="menu" onClick={() => setCreateMenuOpen((open) => !open)}><Plus size={16} /></button>{createMenuOpen && <div className="sidebar-create-menu" role="menu"><button role="menuitem" onClick={() => { setCreateMenuOpen(false); void createNode('notebook', null); }}>New notebook</button><button role="menuitem" disabled={!sectionId && !nodes.some((node) => node.kind === 'notebook')} onClick={() => { setCreateMenuOpen(false); void createNode('folder', sectionId ?? nodes.find((node) => node.kind === 'notebook')?.id ?? null); }}>New folder</button><button role="menuitem" disabled={!sectionId && !nodes.some((node) => node.kind === 'notebook')} onClick={() => { setCreateMenuOpen(false); void createNode('page', sectionId ?? nodes.find((node) => node.kind === 'notebook')?.id ?? null); }}>New page</button></div>}</div></div>
         <div className="tree-scroll" role="tree" aria-label="Notebooks" onScroll={() => setOpenTreeMenuId(null)} onDragOver={(event) => { if (event.dataTransfer.types.includes('Files') && sectionId) event.preventDefault(); }} onDrop={(event) => { if (event.dataTransfer.files.length && sectionId) { event.preventDefault(); void importFilesToSection(Array.from(event.dataTransfer.files), sectionId); } }}>
@@ -736,7 +757,7 @@ export default function App() {
         </div>
         <button className="new-page" disabled={!section} onClick={() => section && createNode('page', section.id)}><Plus size={15} /> New page</button>
         {!!extensions.filter((item) => item.enabled).flatMap((item) => item.manifest.contributes.sidebar ?? []).length && <div className="sidebar-footer">{extensions.filter((item) => item.enabled).flatMap((item) => item.manifest.contributes.sidebar ?? []).map((entry) => <button key={entry.command} onClick={() => runExtension(entry.command)}><Puzzle size={16} /> {entry.label}</button>)}</div>}
-        </> : activePanel === 'search' ? <SearchPanel snapshot={snapshot} activePageId={isNewTab(activePageId) ? null : activePageId} mode={searchMode} query={searchQuery} focusToken={searchFocusToken} onModeChange={(mode) => { setSearchMode(mode); setSearchQuery(''); setSearchFocusToken((value) => value + 1); }} onQueryChange={setSearchQuery} onOpen={openSearchHit} onClose={() => setActivePanel('explorer')} /> : activePanel === 'extensions' ? <ExtensionsPanel extensions={extensions} onToggle={toggleExtension} onSearch={searchMarketplace} onInstall={installMarketplace} onSetting={async (id, key, value) => { try { await window.whiteboard.setExtensionSetting(id, key, value); await refreshExtensions(); } catch (error) { notifyError(error); } }} /> : <SettingsPanel theme={theme} onThemeChange={(value) => { setTheme(value); setUiColor(''); }} accentColor={accentColor} onAccentChange={setAccentColor} uiColor={uiColor} onUiColorChange={setUiColor} pageColor={paperColor} onPageColorChange={(value) => void changePaperColor(value)} keybindings={keybindings} onBindingChange={(command, shortcut) => setKeybindings((before) => ({ ...before, [command]: shortcut }))} onResetBindings={() => { setKeybindings({ ...DEFAULT_BINDINGS }); setMousePanButton('middle'); }} mousePanButton={mousePanButton} onMousePanButtonChange={setMousePanButton} updateStatus={updateStatus} onCheckUpdates={checkUpdates} directory={snapshot.directory} onOpenWorkspace={() => window.whiteboard.openWorkspaceFolder().catch(notifyError)} />}
+        </> : activePanel === 'search' ? <SearchPanel snapshot={snapshot} activePageId={isNewTab(activePageId) ? null : activePageId} mode={searchMode} query={searchQuery} focusToken={searchFocusToken} inkSearch={Boolean(platform.inkSearch)} onModeChange={(mode) => { setSearchMode(mode); setSearchQuery(''); setSearchFocusToken((value) => value + 1); }} onQueryChange={setSearchQuery} onOpen={openSearchHit} onClose={() => setActivePanel('explorer')} /> : activePanel === 'extensions' ? <ExtensionsPanel extensions={extensions} onToggle={toggleExtension} onSearch={searchMarketplace} onInstall={installMarketplace} onSetting={async (id, key, value) => { try { await window.whiteboard.setExtensionSetting(id, key, value); await refreshExtensions(); } catch (error) { notifyError(error); } }} /> : <SettingsPanel theme={theme} onThemeChange={(value) => { setTheme(value); setUiColor(''); }} accentColor={accentColor} onAccentChange={setAccentColor} uiColor={uiColor} onUiColorChange={setUiColor} pageColor={paperColor} onPageColorChange={(value) => void changePaperColor(value)} keybindings={keybindings} onBindingChange={(command, shortcut) => setKeybindings((before) => ({ ...before, [command]: shortcut }))} onResetBindings={() => { setKeybindings({ ...DEFAULT_BINDINGS }); setMousePanButton('middle'); }} mousePanButton={mousePanButton} onMousePanButtonChange={setMousePanButton} updateStatus={updateStatus} onCheckUpdates={checkUpdates} directory={snapshot.directory} onOpenWorkspace={() => window.whiteboard.openWorkspaceFolder().catch(notifyError)} />}
         <div className="sidebar-width-resizer" role="separator" aria-label="Resize sidebar" aria-orientation="vertical" aria-valuemin={190} aria-valuemax={380} aria-valuenow={sidebarWidth} tabIndex={0} onPointerDown={resizeSidebar} onKeyDown={(event) => { if (event.key === 'ArrowLeft') setSidebarWidth((size) => Math.max(190, size - 10)); if (event.key === 'ArrowRight') setSidebarWidth((size) => Math.min(380, size + 10)); }} />
       </aside>}
       <main className="editor-area" style={{ '--split-percent': `${splitRatio}%` } as React.CSSProperties} onDragOverCapture={(event) => { if (!event.dataTransfer.types.includes('Files')) return; event.preventDefault(); event.dataTransfer.dropEffect = 'copy'; setFileDropPane((event.target as HTMLElement).closest('.canvas-viewport') ? null : paneAtDrop(event)); }} onDragLeave={(event) => { const bounds = event.currentTarget.getBoundingClientRect(); if (event.clientX <= bounds.left || event.clientX >= bounds.right || event.clientY <= bounds.top || event.clientY >= bounds.bottom) setFileDropPane(null); }} onDropCapture={(event) => { if (!event.dataTransfer.files.length) return; setFileDropPane(null); if ((event.target as HTMLElement).closest('.canvas-viewport')) return; event.preventDefault(); event.stopPropagation(); void openDroppedFiles(Array.from(event.dataTransfer.files), paneAtDrop(event)).catch(notifyError); }}>
@@ -764,7 +785,7 @@ function ExtensionsPanel({ extensions, onToggle, onSetting, onSearch, onInstall 
     <div className="extensions-list">
       <div className="marketplace-section-label">Installed</div>
       {visible.map((item) => <div className="extension-entry" key={item.manifest.id}>
-        <div className="extension-entry-main" title={item.manifest.id}><Puzzle size={18} /><div><strong>{item.manifest.name}</strong><small>v{item.manifest.version} · {item.enabled ? 'Enabled' : 'Disabled'}</small></div><label className="mini-toggle" title={`${item.enabled ? 'Disable' : 'Enable'} ${item.manifest.name}`}><input type="checkbox" checked={item.enabled} onChange={(event) => onToggle(item, event.target.checked)} /></label></div>
+        <div className="extension-entry-main" title={item.manifest.id}><Puzzle size={18} /><div><strong>{item.manifest.name}</strong><small>v{item.manifest.version} · {item.enabled ? 'Enabled' : 'Disabled'}</small></div><label className="mini-toggle" title={`${item.enabled ? 'Disable' : 'Enable'} ${item.manifest.name}`}><input type="checkbox" aria-label={`${item.enabled ? 'Disable' : 'Enable'} ${item.manifest.name}`} checked={item.enabled} onChange={(event) => onToggle(item, event.target.checked)} /></label></div>
         {!!item.manifest.contributes.settings?.length && item.enabled && <div className="extension-entry-detail"><button onClick={() => setSettingsId(settingsId === item.manifest.id ? null : item.manifest.id)} aria-expanded={settingsId === item.manifest.id}>Settings <ChevronDown size={12} /></button></div>}
         {settingsId === item.manifest.id && item.enabled && <div className="extension-settings">{item.manifest.contributes.settings?.map((setting) => <label key={setting.key}>{setting.label}{setting.type === 'boolean' ? <input type="checkbox" checked={Boolean(item.settings[setting.key])} onChange={(event) => onSetting(item.manifest.id, setting.key, event.target.checked)} /> : <input type="text" key={`${item.manifest.id}:${setting.key}`} defaultValue={String(item.settings[setting.key] ?? '')} onBlur={(event) => onSetting(item.manifest.id, setting.key, event.target.value)} />}</label>)}</div>}
       </div>)}

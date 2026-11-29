@@ -10,16 +10,24 @@ use tauri::{Manager, State};
 use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_opener::OpenerExt;
 use uuid::Uuid;
+mod ink_search;
 mod marketplace;
+mod spotify;
 mod updates;
+#[cfg(windows)]
+mod windows_runtime;
 #[cfg(target_os = "linux")]
 mod linux_graphics;
 
 struct WorkspaceState(Mutex<Workspace>);
+const RETIRED_DATE_EXTENSION_ID: &str = "whiteboard.date-insert";
 
 #[tauri::command]
 fn platform_capabilities() -> Value {
-    json!({ "mobile": cfg!(mobile), "extensions": cfg!(desktop) })
+    json!({
+        "mobile": cfg!(mobile), "extensions": cfg!(desktop),
+        "inkSearch": cfg!(windows), "spotifyPlayback": cfg!(windows)
+    })
 }
 
 fn require_desktop_extensions() -> Result<(), String> {
@@ -147,7 +155,9 @@ fn export_workspace(app: tauri::AppHandle, state: State<'_, WorkspaceState>) -> 
 fn list_extensions(state: State<'_, WorkspaceState>) -> Result<Value, String> {
     if cfg!(mobile) { return Ok(json!([])); }
     let workspace = state.0.lock().map_err(|_| "Workspace lock failed")?;
-    Ok(json!(workspace.list_extensions().map_err(|error| error.to_string())?))
+    let mut extensions = workspace.list_extensions().map_err(|error| error.to_string())?;
+    extensions.retain(|entry| entry["manifest"]["id"] != RETIRED_DATE_EXTENSION_ID);
+    Ok(json!(extensions))
 }
 
 #[tauri::command]
@@ -168,6 +178,7 @@ async fn install_marketplace_extension(app: tauri::AppHandle, extension_id: Stri
 #[tauri::command]
 fn extension_source(state: State<'_, WorkspaceState>, extension_id: String) -> Result<String, String> {
     require_desktop_extensions()?;
+    if extension_id == RETIRED_DATE_EXTENSION_ID { return Err("This extension has been retired.".into()); }
     state.0.lock().map_err(|_| "Workspace lock failed")?
         .extension_source(&extension_id).map_err(|error| error.to_string())
 }
@@ -182,6 +193,7 @@ fn extension_resource(state: State<'_, WorkspaceState>, extension_id: String, fi
 #[tauri::command]
 fn enable_extension(state: State<'_, WorkspaceState>, extension_id: String, enabled: bool, permissions: Vec<String>) -> Result<(), String> {
     require_desktop_extensions()?;
+    if extension_id == RETIRED_DATE_EXTENSION_ID { return Err("This extension has been retired.".into()); }
     state.0.lock().map_err(|_| "Workspace lock failed")?
         .set_extension_enabled(&extension_id, enabled, &permissions).map_err(|error| error.to_string())
 }
@@ -326,10 +338,14 @@ pub fn run() {
             let path = parent.join("Default");
             let previous = app.path().document_dir().ok().map(|dir| dir.join("omniNote").join("workspaces").join("Default"));
             let workspace = open_workspace_at(&path, previous.as_deref())?;
+            #[cfg(windows)]
+            if let Err(error) = spotify::install(&workspace) {
+                eprintln!("Could not register the Spotify extension: {error}");
+            }
             app.manage(WorkspaceState(Mutex::new(workspace)));
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![platform_capabilities, load_workspace, create_node, create_document_page, rename_node, set_folder_appearance, delete_node, move_node, save_page, save_camera, set_page_style, set_page_color, import_asset_raw, read_asset, pick_assets, export_workspace, list_extensions, search_marketplace, install_marketplace_extension, extension_source, extension_resource, enable_extension, set_extension_setting, save_extension_export, open_workspace_folder, reveal_node, open_original, open_external, updates::check_for_updates, updates::prompt_to_install_update])
+        .invoke_handler(tauri::generate_handler![platform_capabilities, load_workspace, ink_search::recognize_ink, spotify::spotify_playback, spotify::spotify_track, create_node, create_document_page, rename_node, set_folder_appearance, delete_node, move_node, save_page, save_camera, set_page_style, set_page_color, import_asset_raw, read_asset, pick_assets, export_workspace, list_extensions, search_marketplace, install_marketplace_extension, extension_source, extension_resource, enable_extension, set_extension_setting, save_extension_export, open_workspace_folder, reveal_node, open_original, open_external, updates::check_for_updates, updates::prompt_to_install_update])
         .run(tauri::generate_context!())
         .expect("failed to run omniNote");
 }

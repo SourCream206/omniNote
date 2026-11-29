@@ -44,10 +44,17 @@
     </header>
     <main>
       <h1>Extensions</h1>
-      <p class="intro">Find an extension here, then search its name in omniNote’s Extensions sidebar to install it.</p>
+      <p class="intro">Explore built-in extensions and add-ons available from the Extensions sidebar in omniNote.</p>
       <input id="search" class="search" type="search" aria-label="Search extensions" placeholder="Search extensions" autocomplete="off">
-      <p id="status" class="status" role="status">Loading extensions…</p>
-      <div id="list" class="list" aria-live="polite"></div>
+      <p id="status" class="status" role="status">Loading marketplace…</p>
+      <div class="list">
+        <article id="bundled-spotify" class="extension">
+          <div class="extension-head"><h2>Spotify</h2><span class="version">Bundled on Windows</span></div>
+          <p>See what’s playing, skip tracks, and play or pause Spotify without leaving omniNote, including in fullscreen.</p>
+          <p class="permission">In a Windows build with Spotify support, enable Spotify from the Extensions sidebar.</p>
+        </article>
+        <div id="list" aria-live="polite"></div>
+      </div>
       <div class="foot"><a class="minor-link" href="https://github.com/SourCream206/omniNote/issues/new?template=extension-submission.yml">Submit an extension ↗</a><a class="minor-link" href="https://github.com/SourCream206/omniNote/blob/main/docs/EXTENSIONS.md">Extension guide ↗</a></div>
     </main>
   </div>
@@ -55,10 +62,12 @@
     const search = document.getElementById('search');
     const list = document.getElementById('list');
     const status = document.getElementById('status');
+    const spotify = document.getElementById('bundled-spotify');
     let entries = [];
     function render() {
       const query = search.value.trim().toLowerCase();
       const visible = entries.filter((item) => `${item.name} ${item.summary} ${item.id}`.toLowerCase().includes(query));
+      spotify.hidden = !spotify.textContent.toLowerCase().includes(query);
       list.replaceChildren();
       for (const item of visible) {
         const row = document.createElement('article');
@@ -79,7 +88,8 @@
         row.append(head, summary, permissions);
         list.append(row);
       }
-      status.textContent = visible.length ? `${visible.length} extension${visible.length === 1 ? '' : 's'}` : 'No matching extensions.';
+      const count = visible.length + Number(!spotify.hidden);
+      status.textContent = count ? `${count} extension${count === 1 ? '' : 's'}` : 'No matching extensions.';
     }
     search.addEventListener('input', render);
     fetch('../catalog.json', { cache: 'no-store' })
@@ -90,7 +100,7 @@
           typeof item.version === 'string' && Array.isArray(item.permissions)) : [];
         render();
       })
-      .catch(() => { status.textContent = 'Extensions are unavailable right now. Try again later.'; });
+      .catch(() => { status.textContent = 'Marketplace extensions are unavailable right now.'; });
   </script>
 </body>
 </html>

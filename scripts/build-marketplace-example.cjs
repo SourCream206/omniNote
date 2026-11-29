@@ -12,7 +12,7 @@ async function main() {
   if (!Array.isArray(registry)) throw new Error('Invalid marketplace registry');
   const extensions = [];
   for (const { source: directory, summary } of registry) {
-    if (typeof directory !== 'string' || !/^(examples\/date-insert|marketplace\/extensions-src\/[a-z0-9]+(?:[.-][a-z0-9]+)*)$/.test(directory) || typeof summary !== 'string' || summary.length > 300) throw new Error('Invalid marketplace registry entry');
+    if (typeof directory !== 'string' || !/^marketplace\/extensions-src\/[a-z0-9]+(?:[.-][a-z0-9]+)*$/.test(directory) || typeof summary !== 'string' || summary.length > 300) throw new Error('Invalid marketplace registry entry');
     const source = path.join(root, directory);
     if (fs.lstatSync(source).isSymbolicLink()) throw new Error(`Invalid extension directory: ${directory}`);
     const manifest = JSON.parse(fs.readFileSync(path.join(source, 'extension.json'), 'utf8'));

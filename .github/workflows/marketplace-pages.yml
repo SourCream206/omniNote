@@ -5,7 +5,6 @@ on:
     branches: [main]
     paths:
       - '.github/workflows/marketplace-pages.yml'
-      - 'examples/date-insert/**'
       - 'marketplace/extensions-src/**'
       - 'marketplace/registry.json'
       - 'scripts/build-marketplace-example.cjs'

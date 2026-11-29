@@ -56,7 +56,7 @@ fn parse_catalog(bytes: &[u8], catalog_url: &Url) -> Result<Vec<Entry>, String> 
     let catalog: Value = serde_json::from_slice(bytes).map_err(|error| error.to_string())?;
     let extensions = catalog["extensions"].as_array().ok_or("Invalid marketplace catalog")?;
     if catalog["schemaVersion"] != 1 || extensions.len() > 500 { return Err("Invalid marketplace catalog".into()); }
-    extensions.iter().map(|item| {
+    extensions.iter().filter(|item| item["id"] != crate::RETIRED_DATE_EXTENSION_ID).map(|item| {
         let text = |key| item[key].as_str().ok_or_else(|| "Invalid marketplace entry".to_owned());
         let id = text("id")?;
         let version = text("version")?;
@@ -142,6 +142,22 @@ pub async fn download(id: &str, version: &str) -> Result<Vec<(String, Vec<u8>)>,
 mod tests {
     use super::*;
     use std::io::Write;
+
+    #[test]
+    fn cached_catalogs_cannot_offer_the_retired_date_extension() {
+        let catalog = Url::parse("https://example.com/catalog.json").unwrap();
+        let entry = json!({
+            "id": crate::RETIRED_DATE_EXTENSION_ID, "name": "Date", "summary": "Insert a date",
+            "version": "1.0.0", "apiVersion": "1.0.0", "permissions": ["canvas.write"],
+            "package": "date.zip", "sha256": "a".repeat(64)
+        });
+        let mut supported = entry.clone();
+        supported["id"] = json!("example.supported");
+        let data = serde_json::to_vec(&json!({ "schemaVersion": 1, "extensions": [entry, supported] })).unwrap();
+        let entries = parse_catalog(&data, &catalog).unwrap();
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].id, "example.supported");
+    }
     #[test]
     fn rejects_cross_origin_packages_and_mismatched_hashes() {
         let catalog = Url::parse("https://example.com/catalog.json").unwrap();

@@ -30,7 +30,9 @@ The ZIP contains flat files: `extension.json`, the declared `.js` entry, and any
 
 Extensions are directories under the active workspace's `extensions/` folder. Each directory name must match the `id` in its `extension.json`. The app loads installed extensions disabled by default. Open **Extensions** from the left activity rail to review and enable one; the enable dialog lists its requested permissions.
 
-The bundled `whiteboard.date-insert` is the small core example. It is copied on first launch and pre-enabled only when its source matches the bundled file. `examples/contributions/` remains a development fixture for extension API tests and is not in the marketplace.
+`examples/contributions/` is a development fixture for extension API tests.
+
+On Windows, turn on the bundled **Spotify** extension and allow playback access. Click the green icon in the top bar to see the current track and control the Spotify desktop app. Start a song in Spotify to establish a playback session. The extension communicates with Windows media controls locally.
 
 ## Manifest
 

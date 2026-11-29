@@ -1,0 +1,12 @@
+{
+  "id": "omninote.spotify",
+  "name": "Spotify",
+  "version": "1.0.0",
+  "apiVersion": "1.0.0",
+  "main": "extension.js",
+  "activationEvents": ["onCommand:omninote.spotify.open"],
+  "permissions": ["spotify.playback"],
+  "contributes": {
+    "commands": [{ "id": "omninote.spotify.open", "title": "Open Spotify controls" }]
+  }
+}

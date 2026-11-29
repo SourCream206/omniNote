@@ -8,7 +8,7 @@ import TaskList from '@tiptap/extension-task-list';
 import TaskItem from '@tiptap/extension-task-item';
 import { Color, FontSize, TextStyle } from '@tiptap/extension-text-style';
 import { Bold, Italic, Underline as UnderlineIcon, List, ListChecks, Link2, MousePointer2, PenLine, Highlighter, Eraser, Hand, Scan, Undo2, Redo2, Group, Ungroup, BringToFront, SendToBack, Copy, Scissors, ClipboardPaste, Files, Trash2, Minus, Plus, Maximize2, ChevronDown, Type, StickyNote, Move, File } from 'lucide-react';
-import type { Asset, Camera, CanvasObject, CanvasTool, ExtensionInfo, InkPayload, InkPoint, PageRow, TreeNode } from './types';
+import type { Asset, Camera, CanvasBounds, CanvasObject, CanvasTool, ExtensionInfo, InkPayload, InkPoint, PageRow, TreeNode } from './types';
 import { eraseInk, inkPath, pointInPolygon, roundInkPath, RoundInkPath } from './ink';
 import ExtensionFrame from './ExtensionFrame';
 import FullscreenControl, { type FullscreenScope } from './FullscreenControl';
@@ -20,7 +20,7 @@ import CanvasScrollbar from './CanvasScrollbar';
 
 const DocumentPreview = lazy(() => import('./DocumentPreview'));
 
-export interface CanvasHandle { insertText(text: string): void; insertAsset(asset: Asset, presentation?: 'block' | 'printout', at?: { x: number; y: number }): Promise<void>; insertExtensionObject(extensionId: string, objectType: string, data: unknown): void; focusObject(id: string): boolean; copySelection(): boolean; pasteClipboard(): Promise<void>; flushPendingSave(): Promise<void> }
+export interface CanvasHandle { insertText(text: string): void; insertAsset(asset: Asset, presentation?: 'block' | 'printout', at?: { x: number; y: number }): Promise<void>; insertExtensionObject(extensionId: string, objectType: string, data: unknown): void; focusObject(id: string): boolean; focusInk(bounds: CanvasBounds): boolean; copySelection(): boolean; pasteClipboard(): Promise<void>; flushPendingSave(): Promise<void> }
 interface Props { page: TreeNode; row: PageRow; initialObjects: CanvasObject[]; assets: Asset[]; nodes: TreeNode[]; extensions: ExtensionInfo[]; tool: CanvasTool; mousePanButton: MousePanButton; onToolChange(tool: CanvasTool): void; toolbarActions?: React.ReactNode; toolbarPortalTarget?: HTMLElement | null; showToolbar?: boolean; focusMode: boolean; splitView: boolean; onToggleFocus(scope?: FullscreenScope): void; onObjectsChange(pageId: string, objects: CanvasObject[], camera: Camera): void; onCameraChange(pageId: string, camera: Camera): void; onNavigatePage(id: string): void; onError(error: unknown): void; onAssetImported(asset: Asset): Promise<void>; onRunExtension(command: string): void; onRequestLink(): Promise<string | null> }
 type Point = { x: number; y: number };
 type CanvasContextMenu = { point: Point; objectId: string | null };
@@ -67,6 +67,7 @@ const Canvas = forwardRef<CanvasHandle, Props>(function Canvas({ page, row, init
   const [objects, setObjects] = useState<CanvasObject[]>(initialObjects);
   const [camera, setCamera] = useState<Camera>({ x: row.camera_x, y: row.camera_y, zoom: row.camera_zoom });
   const [selected, setSelected] = useState<string[]>([]);
+  const [inkSearchHighlight, setInkSearchHighlight] = useState<CanvasBounds | null>(null);
   const [activeDoc, setActiveDoc] = useState<string | null>(null);
   const liveInkPath = useRef<SVGPathElement>(null);
   const inkFrame = useRef<number | null>(null);
@@ -82,6 +83,11 @@ const Canvas = forwardRef<CanvasHandle, Props>(function Canvas({ page, row, init
   const [focusTextId, setFocusTextId] = useState<string | null>(null);
   const [contextMenu, setContextMenu] = useState<CanvasContextMenu | null>(null);
   useEffect(() => { if (focusMode) setFocusToolsOpen(false); }, [focusMode]);
+  useEffect(() => {
+    if (!inkSearchHighlight) return;
+    const timer = window.setTimeout(() => setInkSearchHighlight(null), 2400);
+    return () => window.clearTimeout(timer);
+  }, [inkSearchHighlight]);
   useEffect(() => {
     if (!contextMenu) return;
     const close = (event: PointerEvent) => { if (!(event.target as HTMLElement).closest('.canvas-context-menu')) setContextMenu(null); };
@@ -283,15 +289,25 @@ const Canvas = forwardRef<CanvasHandle, Props>(function Canvas({ page, row, init
     const object: CanvasObject = { id: crypto.randomUUID(), page_id: page.id, type: 'extension', x: center.x - 180, y: center.y - 120, width: 360, height: 240, z_index: Math.max(0, ...objectsRef.current.map((item) => item.z_index)) + 1, group_id: null, payload_version: 1, payload: { extensionId, objectType, data } };
     commit([...objectsRef.current, object]); updateSelected([object.id]); updateTool('select');
   }
+  function focusBounds(bounds: CanvasBounds) {
+    const element = viewport.current;
+    if (!element) return false;
+    const zoom = cameraRef.current.zoom;
+    const x = bounds.x + Math.min(bounds.width, element.clientWidth / zoom * 0.8) / 2;
+    const y = bounds.y + Math.min(bounds.height, element.clientHeight / zoom * 0.8) / 2;
+    updateCamera({ x: element.clientWidth / 2 - x * zoom, y: element.clientHeight / 2 - y * zoom, zoom });
+    return true;
+  }
   useImperativeHandle(ref, () => ({ insertText: (text) => { const point = centerWorld(); createText(point.x - 150, point.y - 80, text); }, insertAsset, insertExtensionObject, copySelection: () => { if (!selectedRef.current.length) return false; copySelected(); return true; }, pasteClipboard: async () => { const element = viewport.current; await pasteFromMenu({ x: (element?.clientWidth ?? 0) / 2, y: (element?.clientHeight ?? 0) / 2 }); }, focusObject: (id) => {
     const object = objectsRef.current.find((item) => item.id === id);
-    const element = viewport.current;
-    if (!object || !element) return false;
-    const zoom = cameraRef.current.zoom;
-    const x = object.x + Math.min(object.width, element.clientWidth / zoom * 0.8) / 2;
-    const y = object.y + Math.min(object.height, element.clientHeight / zoom * 0.8) / 2;
-    updateCamera({ x: element.clientWidth / 2 - x * zoom, y: element.clientHeight / 2 - y * zoom, zoom });
+    if (!object || !focusBounds(object)) return false;
+    setInkSearchHighlight(null);
     updateSelected([id]);
+    return true;
+  }, focusInk: (bounds) => {
+    if (!focusBounds(bounds)) return false;
+    updateSelected([]);
+    setInkSearchHighlight({ ...bounds });
     return true;
   }, flushPendingSave }), [page.id]);
 
@@ -638,6 +654,7 @@ const Canvas = forwardRef<CanvasHandle, Props>(function Canvas({ page, row, init
     <div id={viewportId} ref={viewport} className="canvas-viewport" data-tool={tool} data-paper={row.paper_style} data-dark-paper={darkPaper(row.paper_color)} onPointerDownCapture={(event) => { if (event.pointerType === 'mouse' && event.button === 2) { rightPanMoved.current = false; rightClickHandled.current = false; } }} onPointerDown={(event) => { if (contextMenu) setContextMenu(null); onPointerDown(event); }} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={onPointerCancel} onLostPointerCapture={onPointerCancel} onWheel={onWheel} onDragOver={(event) => event.preventDefault()} onDrop={onDrop} onContextMenu={onViewportContextMenu} style={{ '--ui-paper': row.paper_color, '--ui-paper-line': paperLines(row.paper_color), '--paper-foreground': darkPaper(row.paper_color) ? '#ffffff' : '#182334' } as React.CSSProperties}>
       {row.paper_style !== 'blank' && <div className={`paper-pattern paper-${row.paper_style}`} aria-hidden="true" style={{ backgroundSize: row.paper_style === 'lines' ? `100% ${32 * camera.zoom}px` : `${24 * camera.zoom}px ${24 * camera.zoom}px`, transform: `translate(${row.paper_style === 'lines' ? 0 : camera.x % (24 * camera.zoom)}px, ${camera.y % ((row.paper_style === 'lines' ? 32 : 24) * camera.zoom)}px)` }} />}
       <div className="canvas-world" style={worldStyle}>
+        {inkSearchHighlight && <div className="ink-search-highlight" aria-hidden="true" style={{ left: inkSearchHighlight.x - 4, top: inkSearchHighlight.y - 4, width: inkSearchHighlight.width + 8, height: inkSearchHighlight.height + 8 }} />}
         {visibleObjects.map((object) => <div key={object.id} className={`canvas-object object-${object.type} ${selected.includes(object.id) ? 'selected' : ''} ${activeDoc === object.id ? 'doc-active' : ''} ${object.type === 'text' && textAppearance(object).color && textAppearance(object).opacity > 0 ? 'boxed-note' : ''} ${object.type === 'document' && (object.payload as { presentation?: string }).presentation === 'printout' ? `printout printout-${(object.payload as { format: string }).format}` : ''} ${fileNeedsTile(object, extensions) ? 'file-tile-object' : ''}`} data-object-id={object.id} style={{ left: object.x, top: object.y, width: object.width, height: object.height, zIndex: attachmentMenuId === object.id ? 2147483646 : object.z_index, ...(object.type === 'text' ? { backgroundColor: paperColor(textAppearance(object)) } : {}) }} onPointerDown={(event) => { if (tool === 'select' && object.type !== 'text') startObjectGesture(event, object, 'move'); }}>
           {object.type !== 'ink' && object.type !== 'text' && selected.includes(object.id) && tool === 'select' && <div className="attachment-menu" onPointerDown={(event) => event.stopPropagation()}><button className="attachment-menu-trigger" type="button" title="Attachment options" aria-label={`Options for ${(object.payload as { name?: string }).name ?? object.type}`} aria-expanded={attachmentMenuId === object.id} onClick={() => { updateSelected([object.id]); setAttachmentMenuId(attachmentMenuId === object.id ? null : object.id); }}><ChevronDown size={14} /></button>{attachmentMenuId === object.id && <div className="attachment-popover"><strong>{(object.payload as { name?: string }).name ?? object.type}</strong>{object.type !== 'extension' && <button onClick={() => { setAttachmentMenuId(null); window.whiteboard.openOriginal((object.payload as { assetId: string }).assetId).catch(onError); }}>Open original</button>}{(object.type === 'extension' || (object.type === 'document' && !fileNeedsTile(object, extensions))) && <button onClick={() => { setAttachmentMenuId(null); setActiveDoc(activeDoc === object.id ? null : object.id); updateSelected([object.id]); }}>{activeDoc === object.id ? 'Exit interaction' : 'Interact with content'}</button>}{object.type === 'document' && !fileNeedsTile(object, extensions) && ['pdf','docx'].includes((object.payload as { format: string }).format) && <button onClick={() => { setAttachmentMenuId(null); setDocumentPresentation(object.id, (object.payload as { presentation?: string }).presentation === 'printout' ? 'block' : 'printout').catch(onError); }}>Show as {(object.payload as { presentation?: string }).presentation === 'printout' ? 'embedded block' : 'page printout'}</button>}</div>}</div>}
           {object.type === 'text' && <><TextBlock object={object} autoFocus={focusTextId === object.id} onChange={(doc) => updateText(object.id, doc)} onHeightChange={(height) => fitPlainText(object.id, height)} onFontSizeChange={(size) => setSelectedFontSize({ id: object.id, size })} onFontColorChange={(color) => setSelectedFontColor({ id: object.id, color })} onNavigatePage={onNavigatePage} onOpenExternal={(url) => window.whiteboard.openExternal(url).catch(onError)} onSelect={() => { updateSelected([object.id]); if (toolRef.current === 'text') updateTool('select'); }} onBeginEdit={() => beginTextEdit(object.id)} onEndEdit={() => endTextEdit(object.id)} /><button className="note-move-handle" title="Drag to move note" aria-label="Drag to move note" onPointerDown={(event) => startObjectGesture(event, object, 'move')}><Move size={14} /></button></>}

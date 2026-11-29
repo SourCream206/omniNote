@@ -2641,6 +2641,7 @@ dependencies = [
  "omninote-workspace-core",
  "reqwest",
  "rustls",
+ "serde",
  "serde_json",
  "sha2",
  "tauri",
@@ -2651,6 +2652,8 @@ dependencies = [
  "tauri-plugin-updater",
  "url",
  "uuid",
+ "windows",
+ "windows-collections",
  "zip 2.6.1",
 ]
 

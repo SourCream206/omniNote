@@ -87,6 +87,9 @@ export function createTauriBridge(): WhiteboardBridge {
   return {
     getPlatformCapabilities,
     load: () => invoke<Snapshot>('load_workspace'),
+    recognizeInk: (strokes) => invoke('recognize_ink', { strokes }),
+    spotifyPlayback: (action) => invoke('spotify_playback', { action }),
+    spotifyTrack: () => invoke('spotify_track'),
     createNode: (parentId: string | null, kind: NodeKind, title: string) => invoke('create_node', { parentId, kind, title }),
     savePage: (pageId: string, objects: CanvasObject[], camera: Camera) => saveInOrder(pageId, () => invoke('save_page', { pageId, objects, camera })),
     saveCamera: (pageId: string, camera: Camera) => saveInOrder(pageId, () => invoke('save_camera', { pageId, camera })),

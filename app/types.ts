@@ -7,6 +7,9 @@ export interface PageRow { id: string; camera_x: number; camera_y: number; camer
 export interface Asset { id: string; relative_path: string; original_name: string; mime_type: string; sha256: string; size: number; updated_at: string }
 export interface InkPoint { x: number; y: number; pressure: number; tiltX: number; tiltY: number; timestamp: number }
 export interface InkPayload { points: InkPoint[]; width: number; color: string; highlighter: boolean; brush?: 'round'; inputZoom?: number }
+export type InkSearchStroke = [x: number, y: number][];
+export interface CanvasBounds { x: number; y: number; width: number; height: number }
+export interface InkSearchLine { text: string; bounds: CanvasBounds }
 export type ObjectPayload =
   | { doc: unknown; appearance?: { color: string | null; opacity: number } }
   | InkPayload
@@ -33,11 +36,17 @@ export interface ExtensionInfo { manifest: ExtensionManifest; enabled: boolean; 
 export interface MarketplaceEntry { id: string; name: string; summary: string; version: string; apiVersion: string; permissions: string[] }
 export interface MarketplaceSearch { configured: boolean; entries: MarketplaceEntry[] }
 export interface UpdateStatus { state: 'unavailable' | 'idle' | 'checking' | 'available' | 'downloading' | 'downloaded' | 'ignored' | 'up-to-date' | 'error'; message: string; version?: string }
-export interface PlatformCapabilities { mobile: boolean; extensions: boolean }
+export interface PlatformCapabilities { mobile: boolean; extensions: boolean; inkSearch?: boolean; spotifyPlayback?: boolean }
+export type SpotifyAction = 'status' | 'previous' | 'play' | 'pause' | 'next';
+export interface SpotifyPlayback { playing: boolean | null; canPrevious: boolean; canToggle: boolean; canNext: boolean }
+export interface SpotifyTrack { title: string; artist: string }
 
 export interface WhiteboardBridge {
   getPlatformCapabilities(): Promise<PlatformCapabilities>;
   load(): Promise<Snapshot>;
+  recognizeInk(strokes: InkSearchStroke[]): Promise<InkSearchLine[]>;
+  spotifyPlayback(action: SpotifyAction): Promise<SpotifyPlayback | null>;
+  spotifyTrack(): Promise<SpotifyTrack | null>;
   openWorkspaceFolder(): Promise<void>;
   revealNode(nodeId: string): Promise<void>;
   createNode(parentId: string | null, kind: NodeKind, title: string): Promise<string>;

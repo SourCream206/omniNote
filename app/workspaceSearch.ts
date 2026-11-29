@@ -1,7 +1,7 @@
-import type { CanvasObject, Snapshot, TreeNode } from './types';
+import type { CanvasBounds, CanvasObject, InkPayload, InkSearchLine, InkSearchStroke, Snapshot, TreeNode } from './types';
 
 export type SearchMode = 'open' | 'tab' | 'notebook';
-export interface SearchHit { pageId: string; objectId?: string; title: string; excerpt: string; kind: 'page' | 'note' | 'file' }
+export interface SearchHit { pageId: string; objectId?: string; inkBounds?: CanvasBounds; title: string; excerpt: string; kind: 'page' | 'note' | 'file' | 'ink' }
 type SearchSnapshot = Pick<Snapshot, 'nodes' | 'objects' | 'assets' | 'documentPages'>;
 
 function textOf(value: unknown): string {
@@ -36,7 +36,25 @@ function objectText(object: CanvasObject): string {
   return '';
 }
 
-export function searchWorkspace(snapshot: SearchSnapshot, mode: SearchMode, activePageId: string | null, input: string): SearchHit[] {
+export function inkStrokesForPage(objects: readonly CanvasObject[], pageId: string): InkSearchStroke[] {
+  const strokes: InkSearchStroke[] = [];
+  for (const object of objects) {
+    if (object.type !== 'ink' || object.page_id !== pageId) continue;
+    const { highlighter, points } = object.payload as InkPayload;
+    if (highlighter || !Array.isArray(points)) continue;
+    const stroke: InkSearchStroke = [];
+    for (const point of points) {
+      if (!Number.isFinite(point?.x) || !Number.isFinite(point?.y)) continue;
+      const x = object.x + point.x;
+      const y = object.y + point.y;
+      if (Number.isFinite(x) && Number.isFinite(y)) stroke.push([x, y]);
+    }
+    if (stroke.length) strokes.push(stroke);
+  }
+  return strokes;
+}
+
+export function searchWorkspace(snapshot: SearchSnapshot, mode: SearchMode, activePageId: string | null, input: string, inkLines: readonly InkSearchLine[] = []): SearchHit[] {
   const query = input.trim().toLocaleLowerCase();
   if (!query && mode !== 'open') return [];
   const nodes = new Map(snapshot.nodes.map((node) => [node.id, node]));
@@ -62,6 +80,13 @@ export function searchWorkspace(snapshot: SearchSnapshot, mode: SearchMode, acti
         if (content.toLocaleLowerCase().includes(query)) hits.push({ pageId: page.id, objectId: object.id, title: page.title, excerpt: excerpt(content, query), kind: object.type === 'text' ? 'note' : 'file' });
         if (hits.length >= 100) return hits;
       }
+    }
+    if (mode === 'tab' && page.id === activePageId) for (const { text, bounds } of inkLines) {
+      const content = text.replace(/\s+/g, ' ').trim();
+      if (content.toLocaleLowerCase().includes(query)) {
+        hits.push({ pageId: page.id, title: page.title, excerpt: excerpt(content, query), kind: 'ink', inkBounds: bounds });
+      }
+      if (hits.length >= 100) return hits;
     }
     if (hits.length >= 100) return hits;
   }
