@@ -84,7 +84,13 @@ for (const zoom of [0.5, 1]) {
     const sample = point(4 * index / zoom, (index % 2 ? 0.8 : -0.8) / zoom);
     track.push(sample, sample, sample);
     const next = brush.update(track);
-    if (index >= 2) assert.ok(next.startsWith(leadingEdge(previous)), 'normal zoom smoothing must not change the completed edge');
+    if (index >= 2) {
+      const edge = leadingEdge(previous);
+      const tail = edge.lastIndexOf(' C ');
+      if (tail > edge.indexOf(' C ')) {
+        assert.ok(next.startsWith(edge.slice(0, tail)), 'only the newest curve may change as new samples arrive');
+      }
+    }
     if (index >= 3) {
       const [x, y] = penTip(next);
       assert.ok(Math.abs(x - sample.x) * zoom < 0.3, 'smoothing must not make the tip trail a moving pen');
@@ -123,6 +129,7 @@ for (const zoom of [0.5, 1.75, 4]) {
     }
     const rms = Math.sqrt(error / count);
     assert.ok(rms < 0.38, `uneven input causes ${rms.toFixed(2)}px of diagonal wobble at speed ${speed} and zoom ${zoom}`);
+    assert.equal((brush.update(samples).match(/M /g) ?? []).length, 1, 'small zigzags from jitter should not split a diagonal stroke');
   }
 }
 
@@ -203,5 +210,26 @@ widthChanges.push({ ...point(54, 0), pressure: 0.75, timestamp: 400 });
 const afterPause = roundInkPath(widthChanges, 4, 4);
 const tipRadius = (path) => Number(path.split(' A ')[1].split(' ')[0]);
 assert.ok((tipRadius(afterPause) - tipRadius(beforePause)) * 4 < 1, 'a delayed sample must not produce a sudden width jump');
+
+for (const zoom of [0.5, 1.75, 4]) {
+  let angle = 0;
+  const quantized = Array.from({ length: 112 }, (_, index) => {
+    angle += [0.057, 0.021, 0.049, 0.041, 0.043][index % 5];
+    const snap = (value) => Math.round(value / 0.8) * 0.8 / zoom;
+    return { ...point(snap(58 * (1 - Math.cos(angle))), snap(34 * Math.sin(angle))), timestamp: index * 8 };
+  });
+  const path = roundInkPath(quantized, 4, zoom);
+  const [leftRail, rightRail] = path.split(' A ');
+  assert.equal((path.match(/M /g) ?? []).length, 1, 'a quantized curve should stay continuous');
+  const ends = (rail) => rail.split(' C ').map((segment) => numbers(segment).slice(-2));
+  const left = ends(leftRail), right = ends(rightRail).reverse();
+  const centers = left.map(([x, y], index) => [(x + right[index][0]) / 2, (y + right[index][1]) / 2]);
+  const heading = centers.slice(1).map(([x, y], index) => Math.atan2(y - centers[index][1], x - centers[index][0]));
+  const wrap = (value) => Math.atan2(Math.sin(value), Math.cos(value));
+  const turn = heading.slice(1).map((value, index) => wrap(value - heading[index]));
+  const turnChanges = turn.slice(1).map((value, index) => wrap(value - turn[index])).slice(3, -2);
+  const rms = Math.sqrt(turnChanges.reduce((sum, value) => sum + value ** 2, 0) / turnChanges.length);
+  assert.ok(rms < 0.18, `settled ink should remove visible steps from a quantized curve at ${zoom * 100}% zoom`);
+}
 
 console.log('Ink tip and outline geometry passed');
