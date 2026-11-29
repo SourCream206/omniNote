@@ -2,7 +2,7 @@
 
 **DOWNLOAD HERE:** [https://sourcream206.github.io/omniNote/](https://sourcream206.github.io/omniNote/)
 
-On Arch Linux, download the `.pkg.tar.zst` file and install it with `sudo pacman -U` followed by the file's full path. For example, if you downloaded v0.1.13 to Downloads, run `sudo pacman -U "$HOME/Downloads/omninote-bin-0.1.13-1-x86_64.pkg.tar.zst"`. Replace the filename with the version you downloaded.
+On Arch Linux, download the `.pkg.tar.zst` file and install it with `sudo pacman -U` followed by the file's full path. For example, if you downloaded v0.1.14 to Downloads, run `sudo pacman -U "$HOME/Downloads/omninote-bin-0.1.14-1-x86_64.pkg.tar.zst"`. Replace the filename with the version you downloaded.
 
 The macOS download is a universal DMG for Apple Silicon and Intel. It is ad hoc signed but not notarized; macOS may require you to allow it in **System Settings → Privacy & Security** on first launch.
 
