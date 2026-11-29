@@ -33,10 +33,18 @@ export function inkPath(points: InkPoint[], width: number) {
 }
 
 type Nib = { x: number; y: number; pressure: number; radius: number };
+type Direction = { x: number; y: number };
 const xy = (x: number, y: number) => `${x.toFixed(3)} ${y.toFixed(3)}`;
+const nibCircle = ({ x, y, radius }: Nib) => {
+  const radii = xy(radius, radius);
+  const left = xy(x - radius, y);
+  const right = xy(x + radius, y);
+  return `M ${left} A ${radii} 0 1 1 ${right} A ${radii} 0 1 1 ${left} Z `;
+};
 
 export class RoundInkPath {
   private previous?: Nib;
+  private direction?: Direction;
   private path = '';
   private count = 0;
 
@@ -58,11 +66,33 @@ export class RoundInkPath {
       };
       this.previous = nib;
       if (before && before.x === nib.x && before.y === nib.y && before.radius >= nib.radius) continue;
-      if (before) this.path += nibConnection(before, nib);
-      const radii = xy(nib.radius, nib.radius);
-      const left = xy(nib.x - nib.radius, nib.y);
-      const right = xy(nib.x + nib.radius, nib.y);
-      this.path += `M ${left} A ${radii} 0 1 1 ${right} A ${radii} 0 1 1 ${left} Z `;
+      if (before) {
+        const dx = nib.x - before.x;
+        const dy = nib.y - before.y;
+        const length = Math.hypot(dx, dy);
+        if (length > 0) {
+          const direction = { x: dx / length, y: dy / length };
+          const turn = this.direction && this.direction.x * direction.x + this.direction.y * direction.y;
+          let start = before;
+          // Use the incoming tangent for the bend, without moving either sampled endpoint.
+          if (this.direction && turn !== undefined && turn > 0.35 && turn < 0.995 && length > 1.5) {
+            for (const t of [1 / 3, 2 / 3]) {
+              const bend = t * (1 - t) ** 2 * length;
+              const mid = {
+                x: before.x + dx * t + (this.direction.x - direction.x) * bend,
+                y: before.y + dy * t + (this.direction.y - direction.y) * bend,
+                radius: before.radius + (nib.radius - before.radius) * t,
+                pressure,
+              };
+              this.path += nibConnection(start, mid) + nibCircle(mid);
+              start = mid;
+            }
+          }
+          this.path += nibConnection(start, nib);
+          if (length >= 0.25) this.direction = direction;
+        }
+      }
+      this.path += nibCircle(nib);
     }
     return this.path;
   }

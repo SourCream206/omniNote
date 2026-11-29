@@ -35,4 +35,12 @@ for (let count = 1; count < corner.length; count++) {
   assert.ok(roundInkPath(corner.slice(0, count + 1), 4).startsWith(prefix), 'turning the pen or varying pressure must only add ink');
 }
 
+const sparse = [point(0, 0), point(10, 0), point(25, 10)];
+const straightPrefix = roundInkPath(sparse.slice(0, 2), 4);
+const bent = roundInkPath(sparse, 4);
+assert.ok(bent.startsWith(straightPrefix), 'smoothing a new bend must not redraw the existing line');
+const addedCenters = [...bent.slice(straightPrefix.length).matchAll(/M (\S+) (\S+) A (\S+)/g)]
+  .map(([, left, y, radius]) => ({ x: Number(left) + Number(radius), y: Number(y) }));
+assert.ok(addedCenters.some(({ x, y }) => x > 12 && x < 22 && y < (x - 10) * (10 / 15) - 0.4), 'a sparse curve must follow the incoming direction into the bend');
+
 console.log('Ink tip and outline geometry passed');
