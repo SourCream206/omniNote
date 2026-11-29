@@ -52,20 +52,116 @@ const nibCircle = ({ x, y, radius }: Nib) => {
   return `M ${left} A ${radii} 0 1 1 ${right} A ${radii} 0 1 1 ${left} Z `;
 };
 
-function stabilizeAcrossStroke(points: readonly InkPoint[], limit: number): Direction | undefined {
+const stabilizationSamples = 8;
+const stabilizationMs = (stabilizationSamples - 1) * 15;
+
+function motionHistory(recent: Direction[], timed: readonly InkPoint[], output: Direction[]): Direction[] {
+  // At low or uneven sample rates, interpolating across gaps would give extra
+  // weight to a few samples. Use more of the time window as it fills in.
+  const timeWeight = Math.min(1, Math.max(0, (timed.length - 5) / stabilizationSamples));
+  if (!timeWeight || recent.length < output.length) return recent;
+  const end = timed[timed.length - 1].timestamp;
+  const start = Math.max(timed[0].timestamp, end - stabilizationMs);
+  let segment = 0;
+  // Fit the same time span whether a device sends few events or many coalesced samples.
+  for (let index = 0; index < output.length; index++) {
+    const time = start + (end - start) * index / (output.length - 1);
+    while (segment < timed.length - 2 && timed[segment + 1].timestamp < time) segment++;
+    const from = timed[segment];
+    const to = timed[segment + 1];
+    const fraction = (time - from.timestamp) / (to.timestamp - from.timestamp);
+    const x = from.x + (to.x - from.x) * fraction;
+    const y = from.y + (to.y - from.y) * fraction;
+    output[index].x = recent[index].x + (x - recent[index].x) * timeWeight;
+    output[index].y = recent[index].y + (y - recent[index].y) * timeWeight;
+  }
+  return output;
+}
+
+function isSharpTurn(points: readonly Direction[], point: Direction, zoom: number) {
+  if (points.length < 3) return false;
+  const last = points[points.length - 1];
+  const middle = points[points.length - 2];
+  const start = points[points.length - 3];
+  const step = { x: point.x - last.x, y: point.y - last.y };
+  const distance = Math.hypot(step.x, step.y);
+  if (distance * zoom < 2.5) return false;
+  const incoming = { x: last.x - middle.x, y: last.y - middle.y };
+  const prior = { x: middle.x - start.x, y: middle.y - start.y };
+  const incomingLength = Math.hypot(incoming.x, incoming.y);
+  const priorLength = Math.hypot(prior.x, prior.y);
+  return incomingLength > 0 && priorLength > 0 && dot(incoming, prior) > 0.93 * incomingLength * priorLength &&
+    dot(step, incoming) < 0.5 * distance * incomingLength;
+}
+
+function curveSmoothingWeight(points: readonly Direction[]) {
+  // A sequence of shallow turns in the same direction is real curvature.
+  // Averaging it against a straight heading would pull the nib inside the curve.
+  if (points.length < 6) return 1;
+  const start = points.length - 6;
+  let x = points[start + 1].x - points[start].x;
+  let y = points[start + 1].y - points[start].y;
+  let direction = 0;
+  let shallowest = Infinity;
+  for (let index = start + 2; index < points.length; index++) {
+    const nextX = points[index].x - points[index - 1].x;
+    const nextY = points[index].y - points[index - 1].y;
+    const turn = x * nextY - y * nextX;
+    const normalizedTurn = Math.abs(turn) / (Math.hypot(x, y) * Math.hypot(nextX, nextY));
+    if (normalizedTurn <= 0.005 || normalizedTurn > 0.35 ||
+        x * nextX + y * nextY <= 0 || turn * direction < 0) return 1;
+    shallowest = Math.min(shallowest, normalizedTurn);
+    direction = turn;
+    x = nextX;
+    y = nextY;
+  }
+  return Math.max(0, (0.02 - shallowest) / 0.015);
+}
+
+function estimateCurvature(points: readonly Direction[], zoom: number) {
+  if (points.length < stabilizationSamples) return 0;
+  const [start, , , early, late, , , end] = points;
+  const first = { x: early.x - start.x, y: early.y - start.y };
+  const last = { x: end.x - late.x, y: end.y - late.y };
+  const firstLength = Math.hypot(first.x, first.y);
+  const lastLength = Math.hypot(last.x, last.y);
+  const separation = Math.hypot(end.x - start.x + late.x - early.x, end.y - start.y + late.y - early.y) / 2;
+  if (Math.min(firstLength, lastLength, separation) * zoom <= 3) return 0;
+  return (first.x * last.y - first.y * last.x) / (firstLength * lastLength * separation);
+}
+
+function stabilizeAcrossStroke(points: readonly Direction[], limit: number, curvature: number, weight: number): Direction | undefined {
   if (points.length < 4) return undefined;
-  const [anchor, beforeLatest, latest, point] = points;
-  const dx = (point.x - beforeLatest.x) + (latest.x - anchor.x);
-  const dy = (point.y - beforeLatest.y) + (latest.y - anchor.y);
+  const count = points.length;
+  const point = points[count - 1];
+  const latest = points[count - 2];
+  if (weight === 0) return point;
+  let dx = 0, dy = 0, averageX = 0, averageY = 0, totalWeight = 0;
+  // Fit a heading through the whole window so a single sideways step cannot steer it.
+  for (let index = 0; index < count; index++) {
+    const x = points[index].x - point.x;
+    const y = points[index].y - point.y;
+    const directionWeight = 2 * index - count + 1;
+    const centerWeight = Math.min(index + 1, count - index);
+    dx += x * directionWeight;
+    dy += y * directionWeight;
+    averageX += x * centerWeight;
+    averageY += y * centerWeight;
+    totalWeight += centerWeight;
+  }
   const distance = Math.hypot(dx, dy);
   if (!distance || dx * (point.x - latest.x) + dy * (point.y - latest.y) <= 0) return undefined;
 
   // Average in the direction perpendicular to travel so the pen does not lag along the stroke.
   const normalX = -dy / distance;
   const normalY = dx / distance;
-  const averageX = ((anchor.x - point.x) + 3 * (beforeLatest.x - point.x) + 3 * (latest.x - point.x)) / 8;
-  const averageY = ((anchor.y - point.y) + 3 * (beforeLatest.y - point.y) + 3 * (latest.y - point.y)) / 8;
-  const correction = Math.max(-limit, Math.min(limit, averageX * normalX + averageY * normalY));
+  const sideways = (averageX * normalX + averageY * normalY) / totalWeight;
+  // A straight fit has a lateral offset on an arc even when the input is good.
+  // Subtract the persistent bend before clamping the remaining jitter.
+  const chordSquared = (point.x - points[0].x) ** 2 + (point.y - points[0].y) ** 2;
+  const arcOffset = -curvature * chordSquared / 12;
+  const drift = Math.sign(arcOffset) * Math.max(0, Math.abs(arcOffset) - 0.12 * limit);
+  const correction = Math.max(-limit, Math.min(limit, sideways - drift)) * weight;
   return { x: point.x + normalX * correction, y: point.y + normalY * correction };
 }
 
@@ -74,43 +170,78 @@ export class RoundInkPath {
   private segment?: InkSegment;
   private ribbon?: Ribbon;
   private completed = '';
-  private readonly recentPositions: InkPoint[] = [];
+  private readonly recentPositions: Direction[] = [];
+  private readonly timedPositions: InkPoint[] = [];
+  private readonly motionWindow = Array.from({ length: stabilizationSamples }, () => ({ x: 0, y: 0 }));
   private count = 0;
   private pressure?: number;
+  private curvature = 0;
 
   constructor(private readonly width: number, private readonly inputZoom?: number) {}
 
   update(points: readonly InkPoint[]) {
-    const maxTipLag = Math.min(0.35, this.width / 8);
     const zoom = this.inputZoom ?? 0;
-    const correctionLimit = zoom > 0 && zoom < 2 ? Math.min(0.9 / zoom, this.width / 3) * Math.min(1, 2 - zoom) : 0;
     const samplingZoom = zoom > 0 ? zoom : 1;
+    const maxTipLag = Math.min(0.35 / Math.max(1, samplingZoom), this.width / 8);
     const spacing = Math.min(this.width / 12, 0.5 / samplingZoom);
     const reversalSpacing = Math.min(this.width / 3, 1 / samplingZoom);
     for (; this.count < points.length; this.count++) {
       const point = points[this.count];
       const lastSample = points[this.count - 1];
-      const pressure = this.pressure === undefined ? point.pressure : (3 * this.pressure + point.pressure) / 4;
+      const elapsed = lastSample ? point.timestamp - lastSample.timestamp : 0;
+      // A sample after a pause should not change the entire nib width at once.
+      const pressureBlend = zoom > 0 && Number.isFinite(elapsed) && elapsed > 0
+        ? 1 - Math.exp(-Math.min(elapsed, 24) / 55)
+        : 0.25;
+      const pressure = this.pressure === undefined ? point.pressure : this.pressure + (point.pressure - this.pressure) * pressureBlend;
       this.pressure = pressure;
-      if (lastSample?.x === point.x && lastSample.y === point.y) continue;
+      const moved = !lastSample || lastSample.x !== point.x || lastSample.y !== point.y;
+      if (zoom > 0) this.rememberPosition(point, moved, zoom);
+      if (!moved) continue;
       const before = this.previous;
       const distance = before ? Math.hypot(point.x - before.x, point.y - before.y) : 0;
       const lag = distance > 0 ? Math.min(0.5, maxTipLag / distance) : 0;
+      const radius = Math.max(0.01, this.width * (0.5 + 0.65 * (pressure - 0.5)));
       let stabilized: Direction | undefined;
-      if (correctionLimit > 0) {
-        if (this.recentPositions.length === 4) this.recentPositions.shift();
-        this.recentPositions.push(point);
-        stabilized = stabilizeAcrossStroke(this.recentPositions, correctionLimit);
+      if (zoom > 0) {
+        const history = motionHistory(this.recentPositions, this.timedPositions, this.motionWindow);
+        this.curvature += (estimateCurvature(history, zoom) - this.curvature) * 0.19;
+        stabilized = stabilizeAcrossStroke(
+          history,
+          Math.min(1.65 / zoom, radius * 0.9),
+          this.curvature,
+          curveSmoothingWeight(this.recentPositions),
+        );
       }
       const nib: Nib = {
         x: stabilized?.x ?? (before ? point.x + (before.x - point.x) * lag : point.x),
         y: stabilized?.y ?? (before ? point.y + (before.y - point.y) * lag : point.y),
-        radius: Math.max(0.01, this.width * (0.5 + 0.65 * (pressure - 0.5))),
+        radius,
       };
       if (!before || this.connect(before, nib, spacing, reversalSpacing)) this.previous = nib;
     }
     if (this.ribbon) return this.completed + closeRibbon(this.ribbon);
     return this.previous ? nibCircle(this.previous) : '';
+  }
+
+  private rememberPosition(point: InkPoint, moved: boolean, zoom: number) {
+    if (moved && isSharpTurn(this.recentPositions, point, zoom)) {
+      this.recentPositions.length = 0;
+      this.timedPositions.length = 0;
+      this.curvature = 0;
+    }
+    if (moved) {
+      if (this.recentPositions.length === stabilizationSamples) this.recentPositions.shift();
+      this.recentPositions.push(point);
+    }
+    const timed = this.timedPositions;
+    if (!Number.isFinite(point.timestamp)) { timed.length = 0; return; }
+    const last = timed.at(-1);
+    if (last && (point.timestamp < last.timestamp || point.timestamp - last.timestamp > stabilizationMs * 2)) timed.length = 0;
+    if (timed.at(-1)?.timestamp === point.timestamp) timed[timed.length - 1] = point;
+    else timed.push(point);
+    const cutoff = point.timestamp - stabilizationMs;
+    while (timed.length > 2 && (timed[1].timestamp <= cutoff || timed.length > 128)) timed.shift();
   }
 
   private connect(from: Nib, to: Nib, spacing: number, reversalSpacing: number) {

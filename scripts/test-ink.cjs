@@ -49,6 +49,13 @@ for (const zoom of [0.5, 1, 4]) {
 }
 
 const leadingEdge = (path) => path.split(' A ')[0];
+function penTip(path) {
+  const active = path.split('M ').at(-1);
+  const edge = leadingEdge(active);
+  const [leftX, leftY] = numbers(edge).slice(-2);
+  const [, rightX, rightY] = active.slice(edge.length).match(/^ A \S+ \S+ 0 0 1 (\S+) (\S+)/);
+  return [(leftX + Number(rightX)) / 2, (leftY + Number(rightY)) / 2];
+}
 for (let count = 2; count < corner.length; count++) {
   const prefix = roundInkPath(corner.slice(0, count), 4);
   assert.ok(roundInkPath(corner.slice(0, count + 1), 4).startsWith(leadingEdge(prefix)), 'turning the pen or varying pressure must not redraw the completed edge');
@@ -79,11 +86,7 @@ for (const zoom of [0.5, 1]) {
     const next = brush.update(track);
     if (index >= 2) assert.ok(next.startsWith(leadingEdge(previous)), 'normal zoom smoothing must not change the completed edge');
     if (index >= 3) {
-      const edge = leadingEdge(next);
-      const [leftX, leftY] = numbers(edge).slice(-2);
-      const [, rightX, rightY] = next.slice(edge.length).match(/^ A \S+ \S+ 0 0 1 (\S+) (\S+)/);
-      const x = (leftX + Number(rightX)) / 2;
-      const y = (leftY + Number(rightY)) / 2;
+      const [x, y] = penTip(next);
       assert.ok(Math.abs(x - sample.x) * zoom < 0.3, 'smoothing must not make the tip trail a moving pen');
       if (index >= 5) wobble = Math.max(wobble, Math.abs(y) * zoom);
     }
@@ -92,6 +95,113 @@ for (const zoom of [0.5, 1]) {
   assert.ok(wobble < 0.38, `normal zoom should suppress sideways wobble, got ${wobble}px at ${zoom * 100}%`);
   assert.equal(previous, roundInkPath(track, 4, zoom), 'saved strokes must use the same smoothing as their live preview');
 }
-assert.equal(roundInkPath(sparse, 4, 4), roundInkPath(sparse, 4), 'the accepted high zoom brush should stay unchanged');
+
+for (const zoom of [0.5, 1.75, 4]) {
+  for (const speed of [0.95, 7]) {
+    const brush = new RoundInkPath(4, zoom);
+    const samples = [];
+    const stair = [-1, -1, 1, 1, 0.6, -0.6];
+    const intervals = [16, 16, 3, 29, 16, 16, 16, 16, 3, 16, 16, 45, 17, 16, 190];
+    let distance = 0;
+    let elapsed = 0;
+    let error = 0;
+    let count = 0;
+    for (let index = 0; index < 72; index++) {
+      distance += speed * (index % 3 === 0 ? 0.8 : 1.1);
+      elapsed += intervals[index % intervals.length];
+      const sideways = stair[index % stair.length];
+      samples.push({
+        ...point((0.8 * distance - 0.6 * sideways) / zoom, (0.6 * distance + 0.8 * sideways) / zoom),
+        timestamp: elapsed,
+      });
+      const path = brush.update(samples);
+      if (index < 8) continue;
+      const [x, y] = penTip(path);
+      error += ((-0.6 * x + 0.8 * y) * zoom) ** 2;
+      count++;
+      assert.ok(Math.abs((0.8 * x + 0.6 * y) * zoom - distance) < 1.6, 'the brush must keep up with the pen');
+    }
+    const rms = Math.sqrt(error / count);
+    assert.ok(rms < 0.38, `uneven input causes ${rms.toFixed(2)}px of diagonal wobble at speed ${speed} and zoom ${zoom}`);
+  }
+}
+
+for (const rate of [30, 60, 120, 240]) {
+  for (const speed of [65, 300]) {
+    const zoom = 1.75;
+    const brush = new RoundInkPath(4, zoom);
+    const samples = [];
+    let elapsed = 0, error = 0, count = 0;
+    for (let index = 0; elapsed < 1.6; index++) {
+      elapsed += (index % 3 === 0 ? 0.8 : 1.1) / rate;
+      const travel = speed * elapsed;
+      const noise = 0.85 * Math.sin(2 * Math.PI * 13 * elapsed) + 0.35 * Math.cos(2 * Math.PI * 21 * elapsed);
+      samples.push({ ...point((0.8 * travel - 0.6 * noise) / zoom, (0.6 * travel + 0.8 * noise) / zoom), timestamp: 1000 * elapsed });
+      const path = brush.update(samples);
+      if (elapsed < 0.25) continue;
+      const [x, y] = penTip(path);
+      error += ((-0.6 * x + 0.8 * y) * zoom) ** 2;
+      count++;
+      assert.ok(Math.abs((0.8 * x + 0.6 * y) * zoom - travel) < 1.8, 'high-rate input must not make the tip lag');
+    }
+    assert.ok(Math.sqrt(error / count) < 0.4, `same movement should remain steady at ${rate} Hz and ${speed} px/s`);
+  }
+}
+
+const rightAngle = Array.from({ length: 18 }, (_, index) => ({ ...point(4 * index, 20), timestamp: 15 * index }));
+rightAngle.push({ ...point(68, 24), timestamp: 270 });
+const [cornerX, cornerY] = penTip(roundInkPath(rightAngle, 4, 1.75));
+assert.ok(Math.abs(cornerX - 68) * 1.75 < 0.6, 'a deliberate corner should not pull the tip sideways toward the previous direction');
+assert.ok(Math.abs(cornerY - 24) * 1.75 < 0.7, 'a deliberate corner should stay close to the pen');
+
+const ellipse = new RoundInkPath(4, 4);
+const ellipsePoints = [];
+let ellipseTime = 0;
+for (let index = 0; index <= 96; index++) {
+  const angle = index * Math.PI / 48;
+  ellipseTime += index % 10 === 9 ? 120 : 16;
+  const sample = { ...point(25 * (1 - Math.cos(angle)), 12.5 * Math.sin(angle)), timestamp: ellipseTime };
+  ellipsePoints.push(sample);
+  const path = ellipse.update(ellipsePoints);
+  if (index < 2) continue;
+  const [x, y] = penTip(path);
+  assert.ok(Math.hypot(x - sample.x, y - sample.y) * 4 < 0.6, 'a tight clean curve should stay under the pen at high zoom');
+}
+
+for (const speed of [0.025, 0.09]) {
+  const zoom = 1.75;
+  const brush = new RoundInkPath(4, zoom);
+  const samples = [];
+  const stair = [-1, -1, 1, 1, 0.6, -0.6];
+  let angle = 0, elapsed = 0, error = 0, count = 0;
+  for (let index = 0; angle < 2 * Math.PI; index++) {
+    angle += speed * (index % 3 === 0 ? 0.8 : 1.1);
+    elapsed += index % 15 === 14 ? 150 : index % 9 === 8 ? 4 : 16;
+    const expectedX = 84 * (1 - Math.cos(angle));
+    const expectedY = 44 * Math.sin(angle);
+    const normalX = -44 * Math.cos(angle), normalY = 84 * Math.sin(angle);
+    const magnitude = Math.hypot(normalX, normalY);
+    const noise = stair[index % stair.length];
+    samples.push({
+      ...point((expectedX + noise * normalX / magnitude) / zoom, (expectedY + noise * normalY / magnitude) / zoom),
+      timestamp: elapsed,
+    });
+    const path = brush.update(samples);
+    if (index < 8) continue;
+    const [x, y] = penTip(path);
+    error += (((x * zoom - expectedX) * normalX + (y * zoom - expectedY) * normalY) / magnitude) ** 2;
+    count++;
+  }
+  const rms = Math.sqrt(error / count);
+  assert.ok(rms < (speed < 0.05 ? 0.4 : 0.92), `a noisy turn should track the intended curve, got ${rms.toFixed(2)}px error`);
+  assert.equal(brush.update(samples), roundInkPath(samples, 4, zoom), 'a noisy curve should keep the same shape after pen-up');
+}
+
+const widthChanges = Array.from({ length: 9 }, (_, index) => ({ ...point(index * 6, 0), timestamp: index * 16 }));
+const beforePause = roundInkPath(widthChanges, 4, 4);
+widthChanges.push({ ...point(54, 0), pressure: 0.75, timestamp: 400 });
+const afterPause = roundInkPath(widthChanges, 4, 4);
+const tipRadius = (path) => Number(path.split(' A ')[1].split(' ')[0]);
+assert.ok((tipRadius(afterPause) - tipRadius(beforePause)) * 4 < 1, 'a delayed sample must not produce a sudden width jump');
 
 console.log('Ink tip and outline geometry passed');
