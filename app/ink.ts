@@ -32,11 +32,19 @@ export function inkPath(points: InkPoint[], width: number) {
   return d.join(' ');
 }
 
-type Nib = { x: number; y: number; pressure: number; radius: number };
+type Nib = { x: number; y: number; radius: number };
 type Direction = { x: number; y: number };
 type InkSegment = { direction: Direction; tangent: Direction; length: number };
+type Ribbon = { left: string; right: string; startLeft: string; startRadius: number; endRight: string; endRadius: number };
 const xy = (x: number, y: number) => `${x.toFixed(3)} ${y.toFixed(3)}`;
 const dot = (a: Direction, b: Direction) => a.x * b.x + a.y * b.y;
+const edge = (nib: Nib, tangent: Direction, side: number, along = 0) => xy(
+  nib.x + side * nib.radius * tangent.y + along * tangent.x,
+  nib.y - side * nib.radius * tangent.x + along * tangent.y,
+);
+const cap = (radius: number, end: string) => ` A ${xy(radius, radius)} 0 0 1 ${end}`;
+const closeRibbon = (ribbon: Ribbon) => `${ribbon.left}${cap(ribbon.endRadius, ribbon.endRight)}${ribbon.right}${cap(ribbon.startRadius, ribbon.startLeft)} Z `;
+
 const nibCircle = ({ x, y, radius }: Nib) => {
   const radii = xy(radius, radius);
   const left = xy(x - radius, y);
@@ -44,12 +52,9 @@ const nibCircle = ({ x, y, radius }: Nib) => {
   return `M ${left} A ${radii} 0 1 1 ${right} A ${radii} 0 1 1 ${left} Z `;
 };
 
-function stabilizeAcrossStroke(points: readonly InkPoint[], index: number, limit: number): Direction | undefined {
-  if (index < 3) return undefined;
-  const anchor = points[index - 3];
-  const beforeLatest = points[index - 2];
-  const latest = points[index - 1];
-  const point = points[index];
+function stabilizeAcrossStroke(points: readonly InkPoint[], limit: number): Direction | undefined {
+  if (points.length < 4) return undefined;
+  const [anchor, beforeLatest, latest, point] = points;
   const dx = (point.x - beforeLatest.x) + (latest.x - anchor.x);
   const dy = (point.y - beforeLatest.y) + (latest.y - anchor.y);
   const distance = Math.hypot(dx, dy);
@@ -67,8 +72,11 @@ function stabilizeAcrossStroke(points: readonly InkPoint[], index: number, limit
 export class RoundInkPath {
   private previous?: Nib;
   private segment?: InkSegment;
-  private path = '';
+  private ribbon?: Ribbon;
+  private completed = '';
+  private readonly recentPositions: InkPoint[] = [];
   private count = 0;
+  private pressure?: number;
 
   constructor(private readonly width: number, private readonly inputZoom?: number) {}
 
@@ -76,82 +84,72 @@ export class RoundInkPath {
     const maxTipLag = Math.min(0.35, this.width / 8);
     const zoom = this.inputZoom ?? 0;
     const correctionLimit = zoom > 0 && zoom < 2 ? Math.min(0.9 / zoom, this.width / 3) * Math.min(1, 2 - zoom) : 0;
+    const samplingZoom = zoom > 0 ? zoom : 1;
+    const spacing = Math.min(this.width / 12, 0.5 / samplingZoom);
+    const reversalSpacing = Math.min(this.width / 3, 1 / samplingZoom);
     for (; this.count < points.length; this.count++) {
       const point = points[this.count];
+      const lastSample = points[this.count - 1];
+      const pressure = this.pressure === undefined ? point.pressure : (3 * this.pressure + point.pressure) / 4;
+      this.pressure = pressure;
+      if (lastSample?.x === point.x && lastSample.y === point.y) continue;
       const before = this.previous;
       const distance = before ? Math.hypot(point.x - before.x, point.y - before.y) : 0;
       const lag = distance > 0 ? Math.min(0.5, maxTipLag / distance) : 0;
-      const stabilized = correctionLimit > 0 ? stabilizeAcrossStroke(points, this.count, correctionLimit) : undefined;
-      const pressure = before ? (3 * before.pressure + point.pressure) / 4 : point.pressure;
+      let stabilized: Direction | undefined;
+      if (correctionLimit > 0) {
+        if (this.recentPositions.length === 4) this.recentPositions.shift();
+        this.recentPositions.push(point);
+        stabilized = stabilizeAcrossStroke(this.recentPositions, correctionLimit);
+      }
       const nib: Nib = {
         x: stabilized?.x ?? (before ? point.x + (before.x - point.x) * lag : point.x),
         y: stabilized?.y ?? (before ? point.y + (before.y - point.y) * lag : point.y),
-        pressure,
         radius: Math.max(0.01, this.width * (0.5 + 0.65 * (pressure - 0.5))),
       };
-      this.previous = nib;
-      if (before && before.x === nib.x && before.y === nib.y && before.radius >= nib.radius) continue;
-      if (before) this.connect(before, nib);
-      this.path += nibCircle(nib);
+      if (!before || this.connect(before, nib, spacing, reversalSpacing)) this.previous = nib;
     }
-    return this.path;
+    if (this.ribbon) return this.completed + closeRibbon(this.ribbon);
+    return this.previous ? nibCircle(this.previous) : '';
   }
 
-  private connect(from: Nib, to: Nib) {
+  private connect(from: Nib, to: Nib, spacing: number, reversalSpacing: number) {
     const dx = to.x - from.x;
     const dy = to.y - from.y;
     const length = Math.hypot(dx, dy);
-    if (length === 0) return;
+    if (!length || length < spacing) return false;
     const direction = { x: dx / length, y: dy / length };
     let tangent = direction;
     const prior = this.segment;
     const turn = prior ? dot(prior.direction, direction) : 1;
-    const incoming = prior ? dot(prior.tangent, direction) : 1;
-    if (prior && length >= 0.25 && turn > 0.5 && incoming > 0.5 &&
-      Math.abs(from.radius - to.radius) < length / 2 && Math.min(turn, incoming) < 0.99995) {
-      // Continue the previous tangent and estimate the next one from the most recent turn.
+    const reversing = prior && turn < -0.15 && dot(prior.tangent, direction) < 0;
+    if (reversing && length < reversalSpacing) return false;
+    if (reversing && this.ribbon) {
+      // Begin a new outline at an intentional cusp so the sides do not fold over each other.
+      this.completed += closeRibbon(this.ribbon);
+      this.ribbon = undefined;
+    }
+    const start = this.ribbon && prior ? prior.tangent : direction;
+    if (prior && !reversing) {
       const weight = length / (prior.length + length);
-      const x = direction.x + (direction.x - prior.direction.x) * weight;
-      const y = direction.y + (direction.y - prior.direction.y) * weight;
+      const x = turn > 0.5 ? direction.x + (direction.x - prior.direction.x) * weight : direction.x + start.x;
+      const y = turn > 0.5 ? direction.y + (direction.y - prior.direction.y) * weight : direction.y + start.y;
       const magnitude = Math.hypot(x, y);
       tangent = { x: x / magnitude, y: y / magnitude };
-      this.path += curvedNibConnection(from, to, prior.tangent, tangent, length / 3);
-    } else {
-      this.path += straightNibConnection(from, to, direction, length);
     }
-    if (length >= 0.25) this.segment = { direction, tangent, length };
+    if (!this.ribbon) {
+      const startLeft = edge(from, start, 1);
+      this.ribbon = { left: `M ${startLeft}`, right: '', startLeft, startRadius: from.radius, endRight: '', endRadius: 0 };
+    }
+    const handle = length / 3;
+    const ribbon = this.ribbon;
+    ribbon.left += ` C ${edge(from, start, 1, handle)} ${edge(to, tangent, 1, -handle)} ${edge(to, tangent, 1)}`;
+    ribbon.right = ` C ${edge(to, tangent, -1, -handle)} ${edge(from, start, -1, handle)} ${edge(from, start, -1)}` + ribbon.right;
+    ribbon.endRight = edge(to, tangent, -1);
+    ribbon.endRadius = to.radius;
+    this.segment = { direction, tangent, length };
+    return true;
   }
-}
-
-function curvedNibConnection(from: Nib, to: Nib, start: Direction, end: Direction, handle: number) {
-  const edge = (nib: Nib, tangent: Direction, side: number, along = 0) => xy(
-    nib.x + side * nib.radius * tangent.y + along * tangent.x,
-    nib.y - side * nib.radius * tangent.x + along * tangent.y,
-  );
-  return [
-    `M ${edge(from, start, 1)}`,
-    `C ${edge(from, start, 1, handle)} ${edge(to, end, 1, -handle)} ${edge(to, end, 1)}`,
-    `L ${edge(to, end, -1)}`,
-    `C ${edge(to, end, -1, -handle)} ${edge(from, start, -1, handle)} ${edge(from, start, -1)} Z `,
-  ].join(' ');
-}
-
-function straightNibConnection(from: Nib, to: Nib, direction: Direction, distance: number) {
-  const radiusChange = from.radius - to.radius;
-  if (distance <= Math.abs(radiusChange)) return '';
-  // Join the two circles at their outer tangents, with the same winding as the caps.
-  const slope = radiusChange / distance;
-  const normal = Math.sqrt(1 - slope * slope);
-  const ax = direction.x * slope + direction.y * normal;
-  const ay = direction.y * slope - direction.x * normal;
-  const bx = direction.x * slope - direction.y * normal;
-  const by = direction.y * slope + direction.x * normal;
-  return [
-    `M ${xy(from.x + ax * from.radius, from.y + ay * from.radius)}`,
-    `L ${xy(to.x + ax * to.radius, to.y + ay * to.radius)}`,
-    `L ${xy(to.x + bx * to.radius, to.y + by * to.radius)}`,
-    `L ${xy(from.x + bx * from.radius, from.y + by * from.radius)} Z `,
-  ].join(' ');
 }
 
 export function roundInkPath(points: readonly InkPoint[], width: number, inputZoom?: number) {
