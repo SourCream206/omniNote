@@ -21,6 +21,51 @@ assert.ok(edge.length >= 6 && edge.every(([, y]) => y >= 1.55 && y <= 2.2), 'sma
 
 const curve = [point(50, 40), point(75, 45), point(90, 80), point(120, 70)];
 const numbers = (value) => [...value.matchAll(/-?\d+(?:\.\d+)?(?:e[-+]?\d+)?/gi)].map((match) => Number(match[0]));
+function circularArc(from, [radius, , , large, , x, y]) {
+  const dx = x - from[0], dy = y - from[1];
+  const chord = Math.hypot(dx, dy);
+  const offset = (large ? -1 : 1) * Math.sqrt(Math.max(0, (radius / chord) ** 2 - 0.25));
+  const center = [(from[0] + x) / 2 - dy * offset, (from[1] + y) / 2 + dx * offset];
+  const angle = (point) => Math.atan2(point[1] - center[1], point[0] - center[0]);
+  const start = angle(from);
+  const sweep = (angle([x, y]) - start + 2 * Math.PI) % (2 * Math.PI);
+  return { center, radius: Math.max(radius, chord / 2), start, sweep, end: [x, y] };
+}
+
+function inkContains(path, x, y) {
+  let winding = 0;
+  let start, previous;
+  function visit(next) {
+    const [ax, ay] = previous, [bx, by] = next;
+    if ((ay > y) !== (by > y) && ax + (bx - ax) * (y - ay) / (by - ay) > x) {
+      winding += by > ay ? 1 : -1;
+    }
+    previous = next;
+  }
+  for (const [, command, args] of path.matchAll(/([MLCAZ])([^MLCAZ]*)/g)) {
+    const coordinates = numbers(args);
+    const origin = previous;
+    if (command === 'M') start = previous = coordinates;
+    if (command === 'Z') visit(start);
+    if (command === 'L') visit(coordinates);
+    if (command === 'C') {
+      for (let step = 1; step <= 12; step++) {
+        const t = step / 12, s = 1 - t;
+        visit(origin.map((value, i) => s ** 3 * value + 3 * s * s * t * coordinates[i] +
+          3 * s * t * t * coordinates[i + 2] + t ** 3 * coordinates[i + 4]));
+      }
+    }
+    if (command === 'A') {
+      const { center, radius, start, sweep, end } = circularArc(origin, coordinates);
+      for (let step = 1; step < 32; step++) {
+        const theta = start + sweep * step / 32;
+        visit([center[0] + Math.cos(theta) * radius, center[1] + Math.sin(theta) * radius]);
+      }
+      visit(end);
+    }
+  }
+  return winding !== 0;
+}
 const live = numbers(inkPath(curve, 8));
 const stored = numbers(inkPath(curve.map(({ x, y, ...rest }) => ({ x: x - 30, y: y - 20, ...rest })), 8));
 assert.equal(live.length, stored.length);
@@ -29,7 +74,7 @@ for (let index = 0; index < live.length; index++) {
 }
 
 const corner = [point(16, 24), point(24, 24), point(24, 32), { ...point(22, 31), pressure: 0.85 }];
-assert.match(roundInkPath(corner.slice(0, 1), 4), /^M 14(?:\.000)? 24(?:\.000)? A 2(?:\.000)? 2(?:\.000)? /, 'a pen tap should be a circle centered on the input');
+assert.match(roundInkPath(corner.slice(0, 1), 4), /^M 14(?:\.0+)? 24(?:\.0+)? A 2(?:\.0+)? 2(?:\.0+)? /, 'a pen tap should be a circle centered on the input');
 const slowArc = Array.from({ length: 100 }, (_, index) => {
   const angle = index / 110;
   return point(30 * Math.sin(angle), 30 * (1 - Math.cos(angle)));
@@ -44,17 +89,41 @@ for (const zoom of [0.5, 1, 4]) {
     y: Math.round(sample.y * zoom) / zoom,
   }));
   const path = roundInkPath(quantized, 4, zoom);
-  assert.equal((path.match(/M /g) ?? []).length, 1, 'repeated and pixel-snapped pen samples must not split a slow stroke');
-  assert.equal((path.match(/ A /g) ?? []).length, 2);
+  assert.ok(quantized.every((sample) => inkContains(path, sample.x, sample.y)), 'repeated and pixel-snapped samples must leave no gaps in the stroke');
 }
+
+for (const radius of [1, 1.6, 3]) {
+  const loop = Array.from({ length: 101 }, (_, index) => {
+    const angle = index * Math.PI / 50;
+    return { ...point(8 + radius * Math.cos(angle), 8 + radius * Math.sin(angle)), timestamp: index * 12 };
+  });
+  const path = roundInkPath(loop, 4, 4);
+  assert.equal(inkContains(path, 8, 8), radius < 2, `loop at radius ${radius} should respect the pen's footprint`);
+  assert.ok(inkContains(path, 8 + radius, 8), 'a tight loop must still cover the input points');
+}
+
+const tinyTurns = Array.from({ length: 42 }, (_, index) => {
+  const x = Math.round(index * 0.27) / 5;
+  const y = Math.round(12 * Math.sin(2 * Math.PI * x / 3.6)) / 5;
+  return { ...point(x, y), timestamp: index * 8 };
+});
+const tinyOutline = roundInkPath(tinyTurns, 4, 4);
+assert.ok(inkContains(tinyOutline, 0.8, 3.9), 'a tight pixel-snapped turn should fill inside the swept pen tip');
+const pressureTurns = tinyTurns.map((sample, index) => ({ ...sample, pressure: index % 6 < 3 ? 0.3 : 0.7 }));
+const pressureOutline = roundInkPath(pressureTurns, 4, 4);
+assert.ok(inkContains(pressureOutline, 0.8, 3.7), 'the tight turn should remain filled as the pressure changes');
+assert.ok(pressureTurns.every((sample) => inkContains(pressureOutline, sample.x, sample.y)), 'pressure changes must leave no gaps along the trace');
 
 const leadingEdge = (path) => path.split(' A ')[0];
 function penTip(path) {
   const active = path.split('M ').at(-1);
   const edge = leadingEdge(active);
-  const [leftX, leftY] = numbers(edge).slice(-2);
-  const [, rightX, rightY] = active.slice(edge.length).match(/^ A \S+ \S+ 0 0 1 (\S+) (\S+)/);
-  return [(leftX + Number(rightX)) / 2, (leftY + Number(rightY)) / 2];
+  const arc = numbers(active.slice(edge.length).split(/ [LCA]/)[1]);
+  const from = numbers(edge).slice(-2);
+  // Ordinary ribbon caps are semicircles. Swept joins may have unequal end radii.
+  if (edge.includes(' L ')) return circularArc(from, arc).center;
+  const [rightX, rightY] = arc.slice(-2);
+  return [(from[0] + rightX) / 2, (from[1] + rightY) / 2];
 }
 for (let count = 2; count < corner.length; count++) {
   const prefix = roundInkPath(corner.slice(0, count), 4);
@@ -129,7 +198,11 @@ for (const zoom of [0.5, 1.75, 4]) {
     }
     const rms = Math.sqrt(error / count);
     assert.ok(rms < 0.38, `uneven input causes ${rms.toFixed(2)}px of diagonal wobble at speed ${speed} and zoom ${zoom}`);
-    assert.equal((brush.update(samples).match(/M /g) ?? []).length, 1, 'small zigzags from jitter should not split a diagonal stroke');
+    const path = brush.update(samples);
+    const steps = Math.floor(distance / speed);
+    assert.ok(Array.from({ length: steps - 8 }, (_, index) => (index + 4) * speed / zoom)
+      .every((travel) => [-0.6 / zoom, 0, 0.6 / zoom].some((offset) =>
+        inkContains(path, 0.8 * travel - 0.6 * offset, 0.6 * travel + 0.8 * offset))), 'small zigzags must leave no gaps in the diagonal stroke');
   }
 }
 
@@ -219,11 +292,17 @@ for (const zoom of [0.5, 1.75, 4]) {
     return { ...point(snap(58 * (1 - Math.cos(angle))), snap(34 * Math.sin(angle))), timestamp: index * 8 };
   });
   const path = roundInkPath(quantized, 4, zoom);
-  const [leftRail, rightRail] = path.split(' A ');
-  assert.equal((path.match(/M /g) ?? []).length, 1, 'a quantized curve should stay continuous');
+  const midpoint = ([x, y], [rx, ry]) => [(x + rx) / 2, (y + ry) / 2];
   const ends = (rail) => rail.split(' C ').map((segment) => numbers(segment).slice(-2));
-  const left = ends(leftRail), right = ends(rightRail).reverse();
-  const centers = left.map(([x, y], index) => [(x + right[index][0]) / 2, (y + right[index][1]) / 2]);
+  const samples = path.split('M ').slice(1).flatMap((contour) => {
+    const [leftRail, rightRail] = contour.split(' A ');
+    if (leftRail.includes(' L ')) {
+      return [midpoint(numbers(leftRail).slice(0, 2), numbers(rightRail).slice(-2)), penTip(contour)];
+    }
+    const left = ends(leftRail), right = ends(rightRail).reverse();
+    return left.map((point, index) => midpoint(point, right[index]));
+  });
+  const centers = samples.filter(([x, y], index) => !index || Math.hypot(x - samples[index - 1][0], y - samples[index - 1][1]) > 0.002);
   const heading = centers.slice(1).map(([x, y], index) => Math.atan2(y - centers[index][1], x - centers[index][0]));
   const wrap = (value) => Math.atan2(Math.sin(value), Math.cos(value));
   const turn = heading.slice(1).map((value, index) => wrap(value - heading[index]));

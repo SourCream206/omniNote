@@ -38,13 +38,14 @@ type InkSegment = { direction: Direction; tangent: Direction; length: number };
 type Ribbon = { left: string; right: string; startLeft: string; startRadius: number; endRight: string; endRadius: number };
 type OutlineState = { previous?: Nib; segment?: InkSegment; ribbon?: Ribbon; completed: string };
 type BufferedNib = Nib & { tip: Direction; timestamp: number };
-const xy = (x: number, y: number) => `${x.toFixed(3)} ${y.toFixed(3)}`;
+// Keep near-semicircular caps stable when saved points are translated to a local origin.
+const xy = (x: number, y: number) => `${x.toFixed(4)} ${y.toFixed(4)}`;
 const dot = (a: Direction, b: Direction) => a.x * b.x + a.y * b.y;
 const edge = (nib: Nib, tangent: Direction, side: number, along = 0) => xy(
   nib.x + side * nib.radius * tangent.y + along * tangent.x,
   nib.y - side * nib.radius * tangent.x + along * tangent.y,
 );
-const cap = (radius: number, end: string) => ` A ${xy(radius, radius)} 0 0 1 ${end}`;
+const cap = (radius: number, end: string, large = false) => ` A ${xy(radius, radius)} 0 ${Number(large)} 1 ${end}`;
 const closeRibbon = (ribbon: Ribbon) => `${ribbon.left}${cap(ribbon.endRadius, ribbon.endRight)}${ribbon.right}${cap(ribbon.startRadius, ribbon.startLeft)} Z `;
 
 const nibCircle = ({ x, y, radius }: Nib) => {
@@ -53,6 +54,20 @@ const nibCircle = ({ x, y, radius }: Nib) => {
   const right = xy(x + radius, y);
   return `M ${left} A ${radii} 0 1 1 ${right} A ${radii} 0 1 1 ${left} Z `;
 };
+
+function sweptNib(from: Nib, to: Nib, direction: Direction, length: number) {
+  const slope = (from.radius - to.radius) / length;
+  if (Math.abs(slope) >= 1) return nibCircle(slope > 0 ? from : to);
+
+  // Connect the discs at their common external tangents, including pressure changes.
+  const normal = Math.sqrt(1 - slope * slope);
+  const left = edge(from, direction, normal, slope * from.radius);
+  const right = edge(from, direction, -normal, slope * from.radius);
+  const tipLeft = edge(to, direction, normal, slope * to.radius);
+  const tipRight = edge(to, direction, -normal, slope * to.radius);
+  if (left === right || tipLeft === tipRight) return nibCircle(slope > 0 ? from : to);
+  return `M ${left} L ${tipLeft}${cap(to.radius, tipRight, slope < 0)} L ${right}${cap(from.radius, left, slope > 0)} Z `;
+}
 
 const stabilizationSamples = 8;
 const stabilizationMs = (stabilizationSamples - 1) * 15;
@@ -340,7 +355,7 @@ class RoundInkOutline {
     const state = tip ? { ...this.state, ribbon: this.state.ribbon && { ...this.state.ribbon } } : this.state;
     if (tip) this.add(tip, state);
     if (state.ribbon) return state.completed + closeRibbon(state.ribbon);
-    return state.previous ? nibCircle(state.previous) : '';
+    return state.completed || (state.previous ? nibCircle(state.previous) : '');
   }
 
   add(to: Nib, state = this.state) {
@@ -368,6 +383,17 @@ class RoundInkOutline {
       const y = turn > 0.5 ? direction.y + (direction.y - prior.direction.y) * weight : direction.y + start.y;
       const magnitude = Math.hypot(x, y);
       tangent = { x: x / magnitude, y: y / magnitude };
+    }
+    const startOffset = from.radius * (direction.x * start.y - direction.y * start.x);
+    const endOffset = to.radius * (direction.x * tangent.y - direction.y * tangent.x);
+    if (Math.abs(endOffset - startOffset) > length) {
+      // The inner rail would turn back on itself. A swept span keeps that bend filled.
+      if (state.ribbon) state.completed += closeRibbon(state.ribbon);
+      state.completed += sweptNib(from, to, direction, length);
+      state.ribbon = undefined;
+      state.segment = { direction, tangent: direction, length };
+      state.previous = to;
+      return;
     }
     if (!state.ribbon) {
       const startLeft = edge(from, start, 1);
