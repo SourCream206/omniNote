@@ -467,9 +467,15 @@ body { color:var(--ui-text); background:var(--ui-bg); }
 .app-shell.mobile { padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
 @media (max-width: 700px) {
   .app-shell.mobile .app-body { position: relative; }
-  .app-shell.mobile .notebook-sidebar { position: absolute; z-index: 40; top: 0; bottom: 0; left: 49px; width: min(82vw, 380px) !important; min-width: 0; max-width: none; box-shadow: 8px 0 24px #0002; }
+  .app-shell.mobile .activity-rail { width: 49px; flex-basis: 49px; }
+  .app-shell.mobile .notebook-sidebar { position: absolute; z-index: 60; top: 0; bottom: 0; left: 49px; width: min(calc(100% - 49px), 380px) !important; min-width: 0; max-width: none; box-shadow: 8px 0 24px #0002; }
   .app-shell.mobile .sidebar-width-resizer { display: none; }
-  .app-shell.mobile .editor-area { min-width: 0; }
+  .app-shell.mobile .workspace-toolbar { height: auto; flex-basis: auto; }
+  .app-shell.mobile .workspace-toolbar > .canvas-toolbar { height: auto; min-height: 42px; flex-wrap: wrap; align-content: center; gap: 2px 5px; padding: 4px; }
+  .app-shell.mobile .canvas-toolbar > :is(.toolbar-divider, .toolbar-spacer) { display: none; }
+  .app-shell.mobile .canvas-toolbar .tool-group { flex-wrap: wrap; }
+  .app-shell.mobile .canvas-toolbar-actions > :is(.export-control, .paper-control, .insert-control) { position: static; }
+  .app-shell.mobile .canvas-toolbar-actions :is(.export-menu, .paper-menu, .insert-menu) { top: 100%; right: 4px; }
 }
 @media print {
   .activity-rail,.notebook-sidebar,.canvas-toolbar,.rich-toolbar,.canvas-zoom,.canvas-status,.focus-controls,.focus-exit { display:none !important; }
