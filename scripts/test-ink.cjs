@@ -1,5 +1,5 @@
 const assert = require('node:assert/strict');
-const { inkPath } = require('../.tools/test-build/ink.js');
+const { inkPath, roundInkPath } = require('../.tools/test-build/ink.js');
 
 const point = (x, y) => ({ x, y, pressure: 0.5, tiltX: 0, tiltY: 0, timestamp: 0 });
 const points = [point(0, 0), point(100, 0)];
@@ -26,6 +26,13 @@ const stored = numbers(inkPath(curve.map(({ x, y, ...rest }) => ({ x: x - 30, y:
 assert.equal(live.length, stored.length);
 for (let index = 0; index < live.length; index++) {
   assert.ok(Math.abs(live[index] - stored[index] - (index % 2 ? 20 : 30)) < 0.000001, 'the saved stroke must match the live stroke after repositioning');
+}
+
+const corner = [point(16, 24), point(24, 24), point(24, 32), { ...point(22, 31), pressure: 0.85 }];
+assert.match(roundInkPath(corner.slice(0, 1), 4), /^M 14(?:\.000)? 24(?:\.000)? A 2(?:\.000)? 2(?:\.000)? /, 'a pen tap should be a circle centered on the input');
+for (let count = 1; count < corner.length; count++) {
+  const prefix = roundInkPath(corner.slice(0, count), 4);
+  assert.ok(roundInkPath(corner.slice(0, count + 1), 4).startsWith(prefix), 'turning the pen or varying pressure must only add ink');
 }
 
 console.log('Ink tip and outline geometry passed');

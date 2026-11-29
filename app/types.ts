@@ -6,9 +6,10 @@ export type PaperStyle = 'blank' | 'dots' | 'grid' | 'lines';
 export interface PageRow { id: string; camera_x: number; camera_y: number; camera_zoom: number; paper_style: PaperStyle; paper_color: string }
 export interface Asset { id: string; relative_path: string; original_name: string; mime_type: string; sha256: string; size: number; updated_at: string }
 export interface InkPoint { x: number; y: number; pressure: number; tiltX: number; tiltY: number; timestamp: number }
+export interface InkPayload { points: InkPoint[]; width: number; color: string; highlighter: boolean; brush?: 'round' }
 export type ObjectPayload =
   | { doc: unknown; appearance?: { color: string | null; opacity: number } }
-  | { points: InkPoint[]; color: string; width: number; highlighter: boolean }
+  | InkPayload
   | { assetId: string; name: string; format: string; presentation?: 'block' | 'printout'; audioCompact?: boolean; imageFitted?: boolean; previewFailed?: boolean; fileTileCompact?: boolean; previewSize?: { width: number; height: number } }
   | { extensionId: string; objectType: string; data: unknown };
 export interface CanvasObject { id: string; page_id: string; type: 'text' | 'ink' | 'image' | 'audio' | 'video' | 'document' | 'extension'; x: number; y: number; width: number; height: number; z_index: number; group_id: string | null; payload_version: number; payload: ObjectPayload }

@@ -8,8 +8,8 @@ import TaskList from '@tiptap/extension-task-list';
 import TaskItem from '@tiptap/extension-task-item';
 import { Color, FontSize, TextStyle } from '@tiptap/extension-text-style';
 import { Bold, Italic, Underline as UnderlineIcon, List, ListChecks, Link2, MousePointer2, PenLine, Highlighter, Eraser, Hand, Scan, Undo2, Redo2, Group, Ungroup, BringToFront, SendToBack, Copy, Scissors, ClipboardPaste, Files, Trash2, Minus, Plus, Maximize2, ChevronDown, Type, StickyNote, Move, File } from 'lucide-react';
-import type { Asset, Camera, CanvasObject, CanvasTool, ExtensionInfo, InkPoint, PageRow, TreeNode } from './types';
-import { eraseInk, inkPath, pointInPolygon } from './ink';
+import type { Asset, Camera, CanvasObject, CanvasTool, ExtensionInfo, InkPayload, InkPoint, PageRow, TreeNode } from './types';
+import { eraseInk, inkPath, pointInPolygon, roundInkPath, RoundInkPath } from './ink';
 import ExtensionFrame from './ExtensionFrame';
 import FullscreenControl, { type FullscreenScope } from './FullscreenControl';
 import { documentViewer, previewFormats } from './documentViewers';
@@ -23,8 +23,9 @@ export interface CanvasHandle { insertText(text: string): void; insertAsset(asse
 interface Props { page: TreeNode; row: PageRow; initialObjects: CanvasObject[]; assets: Asset[]; nodes: TreeNode[]; extensions: ExtensionInfo[]; tool: CanvasTool; mousePanButton: MousePanButton; onToolChange(tool: CanvasTool): void; toolbarActions?: React.ReactNode; toolbarPortalTarget?: HTMLElement | null; showToolbar?: boolean; focusMode: boolean; splitView: boolean; onToggleFocus(scope?: FullscreenScope): void; onObjectsChange(pageId: string, objects: CanvasObject[], camera: Camera): void; onCameraChange(pageId: string, camera: Camera): void; onNavigatePage(id: string): void; onError(error: unknown): void; onAssetImported(asset: Asset): Promise<void>; onRunExtension(command: string): void; onRequestLink(): Promise<string | null> }
 type Point = { x: number; y: number };
 type CanvasContextMenu = { point: Point; objectId: string | null };
-type InkPayload = { points: InkPoint[]; width: number; highlighter: boolean; color: string };
-type Gesture = { kind: 'pan' | 'draw' | 'erase' | 'lasso' | 'move' | 'resize'; pointerId: number; start: Point; camera: Camera; objects: CanvasObject[]; selected: string[]; mouseButton?: number; targetId?: string; resizeEdge?: ResizeEdge; ink?: InkPayload; lasso?: Point[] };
+type LiveInk = { stroke: InkPayload; outline: RoundInkPath };
+type Gesture = { kind: 'pan' | 'draw' | 'erase' | 'lasso' | 'move' | 'resize'; pointerId: number; start: Point; camera: Camera; objects: CanvasObject[]; selected: string[]; mouseButton?: number; targetId?: string; resizeEdge?: ResizeEdge; ink?: LiveInk; lasso?: Point[] };
+const inkWidth = ({ width, highlighter }: InkPayload) => highlighter ? width * 3.5 : width;
 const emptyDoc = (text = '') => ({ type: 'doc', content: [{ type: 'paragraph', content: text ? [{ type: 'text', text }] : [] }] });
 const clone = (objects: CanvasObject[]) => objects.map((object) => ({ ...object, payload: structuredClone(object.payload) }));
 const clamp = (number: number, min: number, max: number) => Math.max(min, Math.min(max, number));
@@ -292,12 +293,17 @@ const Canvas = forwardRef<CanvasHandle, Props>(function Canvas({ page, row, init
     return true;
   }, flushPendingSave }), [page.id]);
 
-  function screen(event: { clientX: number; clientY: number }): Point { const rect = viewport.current!.getBoundingClientRect(); return { x: event.clientX - rect.left, y: event.clientY - rect.top }; }
+  function viewportOrigin(): Point {
+    const element = viewport.current!;
+    const rect = element.getBoundingClientRect();
+    return { x: rect.left + element.clientLeft - element.scrollLeft, y: rect.top + element.clientTop - element.scrollTop };
+  }
+  function screen(event: { clientX: number; clientY: number }, origin = viewportOrigin()): Point { return { x: event.clientX - origin.x, y: event.clientY - origin.y }; }
   function world(point: Point, cam = cameraRef.current): Point { return { x: (point.x - cam.x) / cam.zoom, y: (point.y - cam.y) / cam.zoom }; }
   function sample(event: PointerEvent, point: Point): InkPoint { return { ...point, pressure: event.pointerType === 'mouse' ? 0.5 : clamp(event.pressure || 0.01, 0.01, 1), tiltX: event.tiltX || 0, tiltY: event.tiltY || 0, timestamp: event.timeStamp }; }
 
-  function paintLiveInk(stroke: InkPayload) {
-    liveInkPath.current?.setAttribute('d', inkPath(stroke.points, stroke.width * (stroke.highlighter ? 3.5 : 1)));
+  function paintLiveInk(ink: LiveInk) {
+    liveInkPath.current?.setAttribute('d', ink.outline.update(ink.stroke.points));
   }
 
   function clearLiveInk() {
@@ -351,11 +357,15 @@ const Canvas = forwardRef<CanvasHandle, Props>(function Canvas({ page, row, init
     event.preventDefault();
     viewport.current?.setPointerCapture(event.pointerId);
     const kind: Gesture['kind'] = currentTool === 'hand' ? 'pan' : currentTool === 'eraser' ? 'erase' : currentTool === 'lasso' ? 'lasso' : 'draw';
-    const ink = kind === 'draw' ? { points: [sample(event.nativeEvent, position)], color, width, highlighter: currentTool === 'highlighter' } : undefined;
+    let ink: LiveInk | undefined;
+    if (kind === 'draw') {
+      const stroke: InkPayload = { points: [sample(event.nativeEvent, position)], color, width, highlighter: currentTool === 'highlighter', brush: 'round' };
+      ink = { stroke, outline: new RoundInkPath(inkWidth(stroke)) };
+    }
     gesture.current = { kind, pointerId: event.pointerId, start: kind === 'pan' ? point : position, camera: cameraRef.current, objects: objectsRef.current, selected: selectedRef.current, mouseButton: mousePan ? event.button : undefined, ink, lasso: [position] };
     if (ink) {
-      liveInkPath.current?.setAttribute('fill', readableInk(ink.color, row.paper_color, ink.highlighter));
-      liveInkPath.current?.setAttribute('opacity', ink.highlighter ? '0.35' : '1');
+      liveInkPath.current?.setAttribute('fill', readableInk(ink.stroke.color, row.paper_color, ink.stroke.highlighter));
+      liveInkPath.current?.setAttribute('opacity', ink.stroke.highlighter ? '0.35' : '1');
       paintLiveInk(ink);
     }
     if (kind === 'lasso') setLasso([position]);
@@ -379,10 +389,10 @@ const Canvas = forwardRef<CanvasHandle, Props>(function Canvas({ page, row, init
     if (!current || event.pointerId !== current.pointerId) return;
     const ink = current.ink;
     if (ink) {
-      const bounds = viewport.current!.getBoundingClientRect();
+      const origin = viewportOrigin();
       const coalesced = event.nativeEvent.getCoalescedEvents?.();
       for (const item of coalesced?.length ? coalesced : [event.nativeEvent]) {
-        ink.points.push(sample(item, world({ x: item.clientX - bounds.left, y: item.clientY - bounds.top })));
+        ink.stroke.points.push(sample(item, world(screen(item, origin))));
       }
       if (inkFrame.current === null) inkFrame.current = requestAnimationFrame(() => {
         inkFrame.current = null;
@@ -412,11 +422,12 @@ const Canvas = forwardRef<CanvasHandle, Props>(function Canvas({ page, row, init
       showCanvasMenu(screen(event.nativeEvent), event.target as HTMLElement);
     }
     if (current.ink) {
-      const { points, width } = current.ink;
+      const { stroke } = current.ink;
+      const { points, width } = stroke;
       let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
       for (const point of points) { minX = Math.min(minX, point.x); minY = Math.min(minY, point.y); maxX = Math.max(maxX, point.x); maxY = Math.max(maxY, point.y); }
       minX -= width * 2; minY -= width * 2; maxX += width * 2; maxY += width * 2;
-      const object: CanvasObject = { id: crypto.randomUUID(), page_id: page.id, type: 'ink', x: minX, y: minY, width: Math.max(1, maxX - minX), height: Math.max(1, maxY - minY), z_index: Math.max(0, ...objectsRef.current.map((item) => item.z_index)) + 1, group_id: null, payload_version: 1, payload: { ...current.ink, points: points.map((point) => ({ ...point, x: point.x - minX, y: point.y - minY })) } };
+      const object: CanvasObject = { id: crypto.randomUUID(), page_id: page.id, type: 'ink', x: minX, y: minY, width: Math.max(1, maxX - minX), height: Math.max(1, maxY - minY), z_index: Math.max(0, ...objectsRef.current.map((item) => item.z_index)) + 1, group_id: null, payload_version: 1, payload: { ...stroke, points: points.map((point) => ({ ...point, x: point.x - minX, y: point.y - minY })) } };
       updateObjects([...objectsRef.current, object]);
       record(current.objects);
       clearLiveInk();
@@ -663,7 +674,8 @@ const Canvas = forwardRef<CanvasHandle, Props>(function Canvas({ page, row, init
 export default Canvas;
 
 const InkShape = memo(function InkShape({ payload, paperColor }: { payload: InkPayload; paperColor: string }) {
-  return <path d={inkPath(payload.points, payload.width * (payload.highlighter ? 3.5 : 1))} fill={readableInk(payload.color, paperColor, payload.highlighter)} style={{ '--stored-ink-color': payload.color } as React.CSSProperties} opacity={payload.highlighter ? 0.35 : 1} />;
+  const path = payload.brush === 'round' ? roundInkPath : inkPath;
+  return <path d={path(payload.points, inkWidth(payload))} fill={readableInk(payload.color, paperColor, payload.highlighter)} style={{ '--stored-ink-color': payload.color } as React.CSSProperties} opacity={payload.highlighter ? 0.35 : 1} />;
 });
 
 function ToolButton({ icon, name, tool, active, onClick }: { icon: React.ReactNode; name: string; tool: CanvasTool; active: CanvasTool; onClick(tool: CanvasTool): void }) { return <button title={name} aria-pressed={active === tool} className={active === tool ? 'active' : ''} onClick={() => onClick(tool)}>{icon}<span>{name}</span></button>; }

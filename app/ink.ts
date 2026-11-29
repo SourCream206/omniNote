@@ -1,5 +1,5 @@
 import getStroke from 'perfect-freehand';
-import type { CanvasObject, InkPoint } from './types';
+import type { CanvasObject, InkPayload, InkPoint } from './types';
 
 export function inkPath(points: InkPoint[], width: number) {
   if (!points.length) return '';
@@ -32,6 +32,67 @@ export function inkPath(points: InkPoint[], width: number) {
   return d.join(' ');
 }
 
+type Nib = { x: number; y: number; pressure: number; radius: number };
+const xy = (x: number, y: number) => `${x.toFixed(3)} ${y.toFixed(3)}`;
+
+export class RoundInkPath {
+  private previous?: Nib;
+  private path = '';
+  private count = 0;
+
+  constructor(private readonly width: number) {}
+
+  update(points: readonly InkPoint[]) {
+    const maxTipLag = Math.min(0.35, this.width / 8);
+    for (; this.count < points.length; this.count++) {
+      const point = points[this.count];
+      const before = this.previous;
+      const distance = before ? Math.hypot(point.x - before.x, point.y - before.y) : 0;
+      const lag = distance > 0 ? Math.min(0.5, maxTipLag / distance) : 0;
+      const pressure = before ? (3 * before.pressure + point.pressure) / 4 : point.pressure;
+      const nib: Nib = {
+        x: before ? point.x + (before.x - point.x) * lag : point.x,
+        y: before ? point.y + (before.y - point.y) * lag : point.y,
+        pressure,
+        radius: Math.max(0.01, this.width * (0.5 + 0.65 * (pressure - 0.5))),
+      };
+      this.previous = nib;
+      if (before && before.x === nib.x && before.y === nib.y && before.radius >= nib.radius) continue;
+      if (before) this.path += nibConnection(before, nib);
+      const radii = xy(nib.radius, nib.radius);
+      const left = xy(nib.x - nib.radius, nib.y);
+      const right = xy(nib.x + nib.radius, nib.y);
+      this.path += `M ${left} A ${radii} 0 1 1 ${right} A ${radii} 0 1 1 ${left} Z `;
+    }
+    return this.path;
+  }
+}
+
+function nibConnection(from: Nib, to: Nib) {
+  const dx = to.x - from.x;
+  const dy = to.y - from.y;
+  const distance = Math.hypot(dx, dy);
+  const radiusChange = from.radius - to.radius;
+  if (distance <= Math.abs(radiusChange)) return '';
+  // Join the two circles at their outer tangents, with the same winding as the caps.
+  const slope = radiusChange / distance;
+  const normal = Math.sqrt(1 - slope * slope);
+  const ax = (dx * slope + dy * normal) / distance;
+  const ay = (dy * slope - dx * normal) / distance;
+  const bx = (dx * slope - dy * normal) / distance;
+  const by = (dy * slope + dx * normal) / distance;
+  return [
+    `M ${xy(from.x + ax * from.radius, from.y + ay * from.radius)}`,
+    `L ${xy(to.x + ax * to.radius, to.y + ay * to.radius)}`,
+    `L ${xy(to.x + bx * to.radius, to.y + by * to.radius)}`,
+    `L ${xy(from.x + bx * from.radius, from.y + by * from.radius)} Z `,
+  ].join(' ');
+}
+
+export function roundInkPath(points: readonly InkPoint[], width: number) {
+  return new RoundInkPath(width).update(points);
+}
+
 function segmentDistance(x: number, y: number, a: InkPoint, b: InkPoint) {
   const dx = b.x - a.x;
   const dy = b.y - a.y;
@@ -44,7 +105,7 @@ export function eraseInk(objects: CanvasObject[], x: number, y: number, radius: 
   const result: CanvasObject[] = [];
   for (const object of objects) {
     if (object.type !== 'ink') { result.push(object); continue; }
-    const payload = object.payload as { points: InkPoint[]; width: number; color: string; highlighter: boolean };
+    const payload = object.payload as InkPayload;
     const localX = x - object.x;
     const localY = y - object.y;
     const points = payload.points;

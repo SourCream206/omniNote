@@ -110,7 +110,7 @@ button:focus-visible, input:focus-visible, select:focus-visible, [role=treeitem]
 .tool-group button:hover, .rich-toolbar button:hover:not(:disabled) { background:#f0f4f9; color:var(--ui-accent); }
 .tool-group button.active { background:#eaf1f9; color:var(--ui-accent); box-shadow:none; }
 .extension-command { background:#f5f8fc; color:var(--ui-accent); border:1px solid #e2eaf4; }
-.canvas-viewport { background-color:#fff; background-image:none; }
+.canvas-viewport { overflow:clip; background-color:#fff; background-image:none; }
 .canvas-object.object-text { box-shadow:none; }
 .canvas-zoom { border:1px solid #e1e6ed; box-shadow:0 2px 7px #1b2d4b12; }
 .canvas-zoom button:hover { color:var(--ui-accent); background:#f2f6fb; }
