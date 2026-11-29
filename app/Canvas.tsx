@@ -361,8 +361,9 @@ const Canvas = forwardRef<CanvasHandle, Props>(function Canvas({ page, row, init
     const kind: Gesture['kind'] = currentTool === 'hand' ? 'pan' : currentTool === 'eraser' ? 'erase' : currentTool === 'lasso' ? 'lasso' : 'draw';
     let ink: LiveInk | undefined;
     if (kind === 'draw') {
-      const stroke: InkPayload = { points: [sample(event.nativeEvent, position)], color, width, highlighter: currentTool === 'highlighter', brush: 'round' };
-      ink = { stroke, outline: new RoundInkPath(inkWidth(stroke)) };
+      const inputZoom = cameraRef.current.zoom;
+      const stroke: InkPayload = { points: [sample(event.nativeEvent, position)], color, width, highlighter: currentTool === 'highlighter', brush: 'round', inputZoom };
+      ink = { stroke, outline: new RoundInkPath(inkWidth(stroke), inputZoom) };
     }
     gesture.current = { kind, pointerId: event.pointerId, start: kind === 'pan' ? point : position, camera: cameraRef.current, objects: objectsRef.current, selected: selectedRef.current, mouseButton: mousePan ? event.button : undefined, ink, lasso: [position] };
     if (ink) {
@@ -683,8 +684,9 @@ const Canvas = forwardRef<CanvasHandle, Props>(function Canvas({ page, row, init
 export default Canvas;
 
 const InkShape = memo(function InkShape({ payload, paperColor }: { payload: InkPayload; paperColor: string }) {
-  const path = payload.brush === 'round' ? roundInkPath : inkPath;
-  return <path d={path(payload.points, inkWidth(payload))} fill={readableInk(payload.color, paperColor, payload.highlighter)} style={{ '--stored-ink-color': payload.color } as React.CSSProperties} opacity={payload.highlighter ? 0.35 : 1} />;
+  const width = inkWidth(payload);
+  const path = payload.brush === 'round' ? roundInkPath(payload.points, width, payload.inputZoom) : inkPath(payload.points, width);
+  return <path d={path} fill={readableInk(payload.color, paperColor, payload.highlighter)} style={{ '--stored-ink-color': payload.color } as React.CSSProperties} opacity={payload.highlighter ? 0.35 : 1} />;
 });
 
 function ToolButton({ icon, name, tool, active, onClick }: { icon: React.ReactNode; name: string; tool: CanvasTool; active: CanvasTool; onClick(tool: CanvasTool): void }) { return <button title={name} aria-pressed={active === tool} className={active === tool ? 'active' : ''} onClick={() => onClick(tool)}>{icon}<span>{name}</span></button>; }

@@ -1,5 +1,5 @@
 const assert = require('node:assert/strict');
-const { inkPath, roundInkPath } = require('../.tools/test-build/ink.js');
+const { inkPath, roundInkPath, RoundInkPath } = require('../.tools/test-build/ink.js');
 
 const point = (x, y) => ({ x, y, pressure: 0.5, tiltX: 0, tiltY: 0, timestamp: 0 });
 const points = [point(0, 0), point(100, 0)];
@@ -42,5 +42,25 @@ assert.ok(bent.startsWith(straightPrefix), 'smoothing a new bend must not redraw
 const addedCenters = [...bent.slice(straightPrefix.length).matchAll(/M (\S+) (\S+) A (\S+)/g)]
   .map(([, left, y, radius]) => ({ x: Number(left) + Number(radius), y: Number(y) }));
 assert.ok(addedCenters.some(({ x, y }) => x > 12 && x < 22 && y < (x - 10) * (10 / 15) - 0.4), 'a sparse curve must follow the incoming direction into the bend');
+
+for (const zoom of [0.5, 1]) {
+  const brush = new RoundInkPath(4, zoom);
+  const track = [];
+  let previous = '';
+  let wobble = 0;
+  for (let index = 0; index < 26; index++) {
+    const sample = point(4 * index / zoom, (index % 2 ? 0.8 : -0.8) / zoom);
+    track.push(sample);
+    const next = brush.update(track);
+    assert.ok(next.startsWith(previous), 'normal zoom smoothing must not change ink behind the tip');
+    const [, left, y, radius] = [...next.slice(previous.length).matchAll(/M (\S+) (\S+) A (\S+)/g)].at(-1);
+    if (index >= 3) assert.ok(Math.abs(Number(left) + Number(radius) - sample.x) * zoom < 0.3, 'smoothing must not make the tip trail a moving pen');
+    if (index >= 5) wobble = Math.max(wobble, Math.abs(Number(y)) * zoom);
+    previous = next;
+  }
+  assert.ok(wobble < 0.38, `normal zoom should suppress sideways wobble, got ${wobble}px at ${zoom * 100}%`);
+  assert.equal(previous, roundInkPath(track, 4, zoom), 'saved strokes must use the same smoothing as their live preview');
+}
+assert.equal(roundInkPath(sparse, 4, 4), roundInkPath(sparse, 4), 'the accepted high zoom brush should stay unchanged');
 
 console.log('Ink tip and outline geometry passed');

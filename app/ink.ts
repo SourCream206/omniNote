@@ -42,25 +42,48 @@ const nibCircle = ({ x, y, radius }: Nib) => {
   return `M ${left} A ${radii} 0 1 1 ${right} A ${radii} 0 1 1 ${left} Z `;
 };
 
+function stabilizeAcrossStroke(points: readonly InkPoint[], index: number, limit: number): Direction | undefined {
+  if (index < 3) return undefined;
+  const anchor = points[index - 3];
+  const beforeLatest = points[index - 2];
+  const latest = points[index - 1];
+  const point = points[index];
+  const dx = (point.x - beforeLatest.x) + (latest.x - anchor.x);
+  const dy = (point.y - beforeLatest.y) + (latest.y - anchor.y);
+  const distance = Math.hypot(dx, dy);
+  if (!distance || dx * (point.x - latest.x) + dy * (point.y - latest.y) <= 0) return undefined;
+
+  // Average in the direction perpendicular to travel so the pen does not lag along the stroke.
+  const normalX = -dy / distance;
+  const normalY = dx / distance;
+  const averageX = ((anchor.x - point.x) + 3 * (beforeLatest.x - point.x) + 3 * (latest.x - point.x)) / 8;
+  const averageY = ((anchor.y - point.y) + 3 * (beforeLatest.y - point.y) + 3 * (latest.y - point.y)) / 8;
+  const correction = Math.max(-limit, Math.min(limit, averageX * normalX + averageY * normalY));
+  return { x: point.x + normalX * correction, y: point.y + normalY * correction };
+}
+
 export class RoundInkPath {
   private previous?: Nib;
   private direction?: Direction;
   private path = '';
   private count = 0;
 
-  constructor(private readonly width: number) {}
+  constructor(private readonly width: number, private readonly inputZoom?: number) {}
 
   update(points: readonly InkPoint[]) {
     const maxTipLag = Math.min(0.35, this.width / 8);
+    const zoom = this.inputZoom ?? 0;
+    const correctionLimit = zoom > 0 && zoom < 2 ? Math.min(0.9 / zoom, this.width / 3) * Math.min(1, 2 - zoom) : 0;
     for (; this.count < points.length; this.count++) {
       const point = points[this.count];
       const before = this.previous;
       const distance = before ? Math.hypot(point.x - before.x, point.y - before.y) : 0;
       const lag = distance > 0 ? Math.min(0.5, maxTipLag / distance) : 0;
+      const stabilized = correctionLimit > 0 ? stabilizeAcrossStroke(points, this.count, correctionLimit) : undefined;
       const pressure = before ? (3 * before.pressure + point.pressure) / 4 : point.pressure;
       const nib: Nib = {
-        x: before ? point.x + (before.x - point.x) * lag : point.x,
-        y: before ? point.y + (before.y - point.y) * lag : point.y,
+        x: stabilized?.x ?? (before ? point.x + (before.x - point.x) * lag : point.x),
+        y: stabilized?.y ?? (before ? point.y + (before.y - point.y) * lag : point.y),
         pressure,
         radius: Math.max(0.01, this.width * (0.5 + 0.65 * (pressure - 0.5))),
       };
@@ -119,8 +142,8 @@ function nibConnection(from: Nib, to: Nib) {
   ].join(' ');
 }
 
-export function roundInkPath(points: readonly InkPoint[], width: number) {
-  return new RoundInkPath(width).update(points);
+export function roundInkPath(points: readonly InkPoint[], width: number, inputZoom?: number) {
+  return new RoundInkPath(width, inputZoom).update(points);
 }
 
 function segmentDistance(x: number, y: number, a: InkPoint, b: InkPoint) {
