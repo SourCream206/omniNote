@@ -23,7 +23,8 @@ export interface CanvasHandle { insertText(text: string): void; insertAsset(asse
 interface Props { page: TreeNode; row: PageRow; initialObjects: CanvasObject[]; assets: Asset[]; nodes: TreeNode[]; extensions: ExtensionInfo[]; tool: CanvasTool; mousePanButton: MousePanButton; onToolChange(tool: CanvasTool): void; toolbarActions?: React.ReactNode; toolbarPortalTarget?: HTMLElement | null; showToolbar?: boolean; focusMode: boolean; splitView: boolean; onToggleFocus(scope?: FullscreenScope): void; onObjectsChange(pageId: string, objects: CanvasObject[], camera: Camera): void; onCameraChange(pageId: string, camera: Camera): void; onNavigatePage(id: string): void; onError(error: unknown): void; onAssetImported(asset: Asset): Promise<void>; onRunExtension(command: string): void; onRequestLink(): Promise<string | null> }
 type Point = { x: number; y: number };
 type CanvasContextMenu = { point: Point; objectId: string | null };
-type Gesture = { kind: 'pan' | 'draw' | 'erase' | 'lasso' | 'move' | 'resize'; pointerId: number; start: Point; camera: Camera; objects: CanvasObject[]; selected: string[]; mouseButton?: number; targetId?: string; resizeEdge?: ResizeEdge; points?: InkPoint[]; lasso?: Point[] };
+type InkPayload = { points: InkPoint[]; width: number; highlighter: boolean; color: string };
+type Gesture = { kind: 'pan' | 'draw' | 'erase' | 'lasso' | 'move' | 'resize'; pointerId: number; start: Point; camera: Camera; objects: CanvasObject[]; selected: string[]; mouseButton?: number; targetId?: string; resizeEdge?: ResizeEdge; ink?: InkPayload; lasso?: Point[] };
 const emptyDoc = (text = '') => ({ type: 'doc', content: [{ type: 'paragraph', content: text ? [{ type: 'text', text }] : [] }] });
 const clone = (objects: CanvasObject[]) => objects.map((object) => ({ ...object, payload: structuredClone(object.payload) }));
 const clamp = (number: number, min: number, max: number) => Math.max(min, Math.min(max, number));
@@ -64,7 +65,7 @@ const Canvas = forwardRef<CanvasHandle, Props>(function Canvas({ page, row, init
   const [camera, setCamera] = useState<Camera>({ x: row.camera_x, y: row.camera_y, zoom: row.camera_zoom });
   const [selected, setSelected] = useState<string[]>([]);
   const [activeDoc, setActiveDoc] = useState<string | null>(null);
-  const [ink, setInk] = useState<{ points: InkPoint[]; highlighter: boolean } | null>(null);
+  const liveInkPath = useRef<SVGPathElement>(null);
   const inkFrame = useRef<number | null>(null);
   const [lasso, setLasso] = useState<Point[]>([]);
   const [width, setWidth] = useState(4);
@@ -293,7 +294,16 @@ const Canvas = forwardRef<CanvasHandle, Props>(function Canvas({ page, row, init
 
   function screen(event: { clientX: number; clientY: number }): Point { const rect = viewport.current!.getBoundingClientRect(); return { x: event.clientX - rect.left, y: event.clientY - rect.top }; }
   function world(point: Point, cam = cameraRef.current): Point { return { x: (point.x - cam.x) / cam.zoom, y: (point.y - cam.y) / cam.zoom }; }
-  function sample(event: PointerEvent): InkPoint { const point = world(screen(event)); return { ...point, pressure: event.pointerType === 'mouse' ? 0.5 : clamp(event.pressure || 0.01, 0.01, 1), tiltX: event.tiltX || 0, tiltY: event.tiltY || 0, timestamp: event.timeStamp }; }
+  function sample(event: PointerEvent, point: Point): InkPoint { return { ...point, pressure: event.pointerType === 'mouse' ? 0.5 : clamp(event.pressure || 0.01, 0.01, 1), tiltX: event.tiltX || 0, tiltY: event.tiltY || 0, timestamp: event.timeStamp }; }
+
+  function paintLiveInk(stroke: InkPayload) {
+    liveInkPath.current?.setAttribute('d', inkPath(stroke.points, stroke.width * (stroke.highlighter ? 3.5 : 1)));
+  }
+
+  function clearLiveInk() {
+    if (inkFrame.current !== null) { cancelAnimationFrame(inkFrame.current); inkFrame.current = null; }
+    liveInkPath.current?.removeAttribute('d');
+  }
   function zoomAt(factor: number, origin: Point) {
     const old = cameraRef.current;
     const nextZoom = clamp(old.zoom * factor, 0.2, 4);
@@ -341,9 +351,13 @@ const Canvas = forwardRef<CanvasHandle, Props>(function Canvas({ page, row, init
     event.preventDefault();
     viewport.current?.setPointerCapture(event.pointerId);
     const kind: Gesture['kind'] = currentTool === 'hand' ? 'pan' : currentTool === 'eraser' ? 'erase' : currentTool === 'lasso' ? 'lasso' : 'draw';
-    const initialPoint = sample(event.nativeEvent);
-    gesture.current = { kind, pointerId: event.pointerId, start: kind === 'pan' ? point : position, camera: cameraRef.current, objects: objectsRef.current, selected: selectedRef.current, mouseButton: mousePan ? event.button : undefined, points: [initialPoint], lasso: [position] };
-    if (kind === 'draw') setInk({ points: [initialPoint], highlighter: currentTool === 'highlighter' });
+    const ink = kind === 'draw' ? { points: [sample(event.nativeEvent, position)], color, width, highlighter: currentTool === 'highlighter' } : undefined;
+    gesture.current = { kind, pointerId: event.pointerId, start: kind === 'pan' ? point : position, camera: cameraRef.current, objects: objectsRef.current, selected: selectedRef.current, mouseButton: mousePan ? event.button : undefined, ink, lasso: [position] };
+    if (ink) {
+      liveInkPath.current?.setAttribute('fill', readableInk(ink.color, row.paper_color, ink.highlighter));
+      liveInkPath.current?.setAttribute('opacity', ink.highlighter ? '0.35' : '1');
+      paintLiveInk(ink);
+    }
     if (kind === 'lasso') setLasso([position]);
     if (kind === 'erase') updateObjects(eraseInk(objectsRef.current, position.x, position.y, 12 / cameraRef.current.zoom, partialEraser));
   }
@@ -363,6 +377,19 @@ const Canvas = forwardRef<CanvasHandle, Props>(function Canvas({ page, row, init
     }
     const current = gesture.current;
     if (!current || event.pointerId !== current.pointerId) return;
+    const ink = current.ink;
+    if (ink) {
+      const bounds = viewport.current!.getBoundingClientRect();
+      const coalesced = event.nativeEvent.getCoalescedEvents?.();
+      for (const item of coalesced?.length ? coalesced : [event.nativeEvent]) {
+        ink.points.push(sample(item, world({ x: item.clientX - bounds.left, y: item.clientY - bounds.top })));
+      }
+      if (inkFrame.current === null) inkFrame.current = requestAnimationFrame(() => {
+        inkFrame.current = null;
+        if (gesture.current === current) paintLiveInk(ink);
+      });
+      return;
+    }
     const point = screen(event.nativeEvent);
     const position = world(point);
     if (current.kind === 'pan') {
@@ -374,12 +401,6 @@ const Canvas = forwardRef<CanvasHandle, Props>(function Canvas({ page, row, init
     if (current.kind === 'resize') { const dx = position.x - current.start.x; const dy = position.y - current.start.y; updateObjects(current.objects.map((object) => object.id === current.targetId ? resizeObject(object, current.resizeEdge ?? 'se', dx, dy) : object)); return; }
     if (current.kind === 'erase') { updateObjects(eraseInk(objectsRef.current, position.x, position.y, 12 / cameraRef.current.zoom, partialEraser)); return; }
     if (current.kind === 'lasso') { current.lasso!.push(position); setLasso([...current.lasso!]); return; }
-    const coalesced = event.nativeEvent.getCoalescedEvents?.() ?? [event.nativeEvent];
-    for (const item of coalesced.length ? coalesced : [event.nativeEvent]) current.points!.push(sample(item));
-    if (inkFrame.current === null) inkFrame.current = requestAnimationFrame(() => {
-      inkFrame.current = null;
-      if (gesture.current?.kind === 'draw') setInk({ points: [...gesture.current.points!], highlighter: toolRef.current === 'highlighter' });
-    });
   }
 
   function onPointerUp(event: React.PointerEvent<HTMLDivElement>) {
@@ -390,16 +411,15 @@ const Canvas = forwardRef<CanvasHandle, Props>(function Canvas({ page, row, init
       rightClickHandled.current = true;
       showCanvasMenu(screen(event.nativeEvent), event.target as HTMLElement);
     }
-    if (current.kind === 'draw' && current.points?.length) {
-      const points = current.points;
+    if (current.ink) {
+      const { points, width } = current.ink;
       let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
       for (const point of points) { minX = Math.min(minX, point.x); minY = Math.min(minY, point.y); maxX = Math.max(maxX, point.x); maxY = Math.max(maxY, point.y); }
       minX -= width * 2; minY -= width * 2; maxX += width * 2; maxY += width * 2;
-      const object: CanvasObject = { id: crypto.randomUUID(), page_id: page.id, type: 'ink', x: minX, y: minY, width: Math.max(1, maxX - minX), height: Math.max(1, maxY - minY), z_index: Math.max(0, ...objectsRef.current.map((item) => item.z_index)) + 1, group_id: null, payload_version: 1, payload: { points: points.map((point) => ({ ...point, x: point.x - minX, y: point.y - minY })), color, width, highlighter: toolRef.current === 'highlighter' } };
+      const object: CanvasObject = { id: crypto.randomUUID(), page_id: page.id, type: 'ink', x: minX, y: minY, width: Math.max(1, maxX - minX), height: Math.max(1, maxY - minY), z_index: Math.max(0, ...objectsRef.current.map((item) => item.z_index)) + 1, group_id: null, payload_version: 1, payload: { ...current.ink, points: points.map((point) => ({ ...point, x: point.x - minX, y: point.y - minY })) } };
       updateObjects([...objectsRef.current, object]);
       record(current.objects);
-      if (inkFrame.current !== null) { cancelAnimationFrame(inkFrame.current); inkFrame.current = null; }
-      setInk(null);
+      clearLiveInk();
     } else if (current.kind === 'lasso') {
       const polygon = current.lasso ?? [];
       updateSelected(objectsRef.current.filter((object) => pointInPolygon({ x: object.x + object.width / 2, y: object.y + object.height / 2 }, polygon)).map((object) => object.id));
@@ -421,8 +441,7 @@ const Canvas = forwardRef<CanvasHandle, Props>(function Canvas({ page, row, init
     if (!current) return;
     if (current.kind === 'pan') updateCamera(current.camera);
     if (['move', 'resize', 'erase'].includes(current.kind)) updateObjects(current.objects);
-    if (inkFrame.current !== null) { cancelAnimationFrame(inkFrame.current); inkFrame.current = null; }
-    setInk(null);
+    clearLiveInk();
     setLasso([]);
     gesture.current = null;
   }
@@ -614,7 +633,7 @@ const Canvas = forwardRef<CanvasHandle, Props>(function Canvas({ page, row, init
           {object.type === 'extension' && <ExtensionObject object={object} extensions={extensions} interactive={activeDoc === object.id} onError={onError} />}
           {selected.includes(object.id) && tool === 'select' && object.type !== 'ink' && (['n', 's', 'e', 'w', 'ne', 'nw', 'se', 'sw'] as ResizeEdge[]).map((edge) => <div key={edge} className={`resize-handle resize-${edge}`} role="button" aria-label={`Resize ${edge} edge`} onPointerDown={(event) => startObjectGesture(event, object, 'resize', edge)} />)}
         </div>)}
-        {ink && <svg className="live-ink" overflow="visible"><path d={inkPath(ink.points.map((point) => ({ ...point, x: point.x, y: point.y })), width * (ink.highlighter ? 3.5 : 1))} fill={readableInk(color, row.paper_color, ink.highlighter)} opacity={ink.highlighter ? 0.35 : 1} /></svg>}
+        <svg className="live-ink" overflow="visible" aria-hidden="true"><path ref={liveInkPath} /></svg>
         {lasso.length > 1 && <svg className="lasso-overlay" overflow="visible"><polyline points={lasso.map((point) => `${point.x},${point.y}`).join(' ')} fill="none" stroke="#4471d0" strokeWidth={2 / camera.zoom} strokeDasharray="5 4" /></svg>}
       </div>
       {contextMenu && <div className="canvas-context-menu" role="menu" aria-label={contextObject ? 'Object actions' : 'Canvas actions'} style={{ left: Math.max(8, Math.min(contextMenu.point.x, viewportSize.width - 188)), top: Math.max(8, Math.min(contextMenu.point.y, viewportSize.height - (contextObject ? 310 : 128))) }} onPointerDown={(event) => event.stopPropagation()} onWheel={(event) => event.stopPropagation()} onContextMenu={(event) => event.preventDefault()}>
@@ -643,7 +662,6 @@ const Canvas = forwardRef<CanvasHandle, Props>(function Canvas({ page, row, init
 });
 export default Canvas;
 
-type InkPayload = { points: InkPoint[]; width: number; highlighter: boolean; color: string };
 const InkShape = memo(function InkShape({ payload, paperColor }: { payload: InkPayload; paperColor: string }) {
   return <path d={inkPath(payload.points, payload.width * (payload.highlighter ? 3.5 : 1))} fill={readableInk(payload.color, paperColor, payload.highlighter)} style={{ '--stored-ink-color': payload.color } as React.CSSProperties} opacity={payload.highlighter ? 0.35 : 1} />;
 });

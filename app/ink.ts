@@ -3,8 +3,20 @@ import type { CanvasObject, InkPoint } from './types';
 
 export function inkPath(points: InkPoint[], width: number) {
   if (!points.length) return '';
-  const outline = getStroke(points.map((point) => [point.x, point.y, point.pressure]), {
-    size: width, thinning: 0.65, smoothing: 0.5, streamline: 0,
+  const lastIndex = points.length - 1;
+  // Smooth sample jitter before building the outline, while keeping the pen tip in place.
+  const samples = points.map((point, index) => {
+    const before = points[Math.max(0, index - 1)];
+    const after = points[Math.min(lastIndex, index + 1)];
+    const endpoint = index === 0 || index === lastIndex;
+    return [
+      endpoint ? point.x : (before.x + 2 * point.x + after.x) / 4,
+      endpoint ? point.y : (before.y + 2 * point.y + after.y) / 4,
+      (before.pressure + 2 * point.pressure + after.pressure) / 4,
+    ];
+  });
+  const outline = getStroke(samples, {
+    size: width, thinning: 0.65, smoothing: 0.5, streamline: 0.45,
     simulatePressure: false, last: true, start: { cap: true }, end: { cap: true },
   });
   if (!outline.length) return '';

@@ -1,5 +1,4 @@
 const assert = require('node:assert/strict');
-const getStroke = require('perfect-freehand').default;
 const { inkPath } = require('../.tools/test-build/ink.js');
 
 const point = (x, y) => ({ x, y, pressure: 0.5, tiltX: 0, tiltY: 0, timestamp: 0 });
@@ -9,11 +8,16 @@ const coordinates = [...path.matchAll(/(?:M|Q)\s+(-?[\d.]+)\s+(-?[\d.]+)/g)].map
 
 assert.ok(Math.max(...coordinates) >= 99, 'the ink tip must reach the latest pointer position');
 
-const outline = getStroke(points.map(({ x, y, pressure }) => [x, y, pressure]), {
-  size: 8, thinning: 0.65, smoothing: 0.5, streamline: 0,
-  simulatePressure: false, last: true, start: { cap: true }, end: { cap: true },
+assert.equal(path.split(' ').slice(1, 3).join(' '), path.split(' ').slice(-3, -1).join(' '), 'the last curve must meet the first point without a straight seam');
+
+const shaky = Array.from({ length: 50 }, (_, index) => {
+  const interior = index > 0 && index < 49;
+  return { ...point(index * 0.55, interior ? (index % 2 ? 0.68 : -0.68) : 0), pressure: index % 2 ? 0.55 : 0.35 };
 });
-assert.equal((path.match(/Q /g) ?? []).length, outline.length, 'the closed path must include every outline point');
+const edge = [...inkPath(shaky, 4).matchAll(/Q (\S+) (\S+)/g)]
+  .map(([, x, y]) => [Number(x), Math.abs(Number(y))])
+  .filter(([x]) => x > 5 && x < 22);
+assert.ok(edge.length >= 6 && edge.every(([, y]) => y >= 1.55 && y <= 2.2), 'small sample reversals and pressure jitter must not cut notches into a slow stroke');
 
 const curve = [point(50, 40), point(75, 45), point(90, 80), point(120, 70)];
 const numbers = (value) => [...value.matchAll(/-?\d+(?:\.\d+)?(?:e[-+]?\d+)?/gi)].map((match) => Number(match[0]));
