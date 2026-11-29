@@ -1,4 +1,4 @@
-import { forwardRef, lazy, memo, Suspense, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
+import { forwardRef, lazy, memo, Suspense, useEffect, useId, useImperativeHandle, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { EditorContent, useEditor } from '@tiptap/react';
 import StarterKit from '@tiptap/starter-kit';
@@ -16,6 +16,7 @@ import { documentViewer, previewFormats } from './documentViewers';
 import { resizeObject, type ResizeEdge } from './resize';
 import { darkPaper, paperLines, readableInk } from './pageColor';
 import { isMousePanPress, type MousePanButton } from './mouseControls';
+import CanvasScrollbar from './CanvasScrollbar';
 
 const DocumentPreview = lazy(() => import('./DocumentPreview'));
 
@@ -61,6 +62,7 @@ let canvasClipboard: CanvasObject[] = [];
 let canvasClipboardText = '';
 
 const Canvas = forwardRef<CanvasHandle, Props>(function Canvas({ page, row, initialObjects, assets, nodes, extensions, tool, mousePanButton, onToolChange, toolbarActions, toolbarPortalTarget, showToolbar = true, focusMode, splitView, onToggleFocus, onObjectsChange, onCameraChange, onNavigatePage, onError, onAssetImported, onRunExtension, onRequestLink }, ref) {
+  const viewportId = useId();
   const viewport = useRef<HTMLDivElement>(null);
   const [objects, setObjects] = useState<CanvasObject[]>(initialObjects);
   const [camera, setCamera] = useState<Camera>({ x: row.camera_x, y: row.camera_y, zoom: row.camera_zoom });
@@ -631,7 +633,8 @@ const Canvas = forwardRef<CanvasHandle, Props>(function Canvas({ page, row, init
     {focusMode && showToolbar && <div className="focus-controls"><button aria-expanded={focusToolsOpen} onClick={() => setFocusToolsOpen((open) => !open)}>Tools <ChevronDown size={14} /></button></div>}
     {toolbar && (toolbarPortalTarget && !focusMode ? createPortal(toolbar, toolbarPortalTarget) : toolbar)}
     {selectedObject?.type === 'text' && formatOpen && (!focusMode || focusToolsOpen) && <RichToolbar selectedObject={selectedObject} fontSize={selectedFontSize?.id === selectedObject.id ? selectedFontSize.size : ''} fontColor={selectedFontColor?.id === selectedObject.id ? selectedFontColor.color : '#263550'} onAction={(action) => { if (selectedObject?.type === 'text') document.dispatchEvent(new CustomEvent('whiteboard:text-command', { detail: { id: selectedObject.id, action } })); }} onRequestLink={onRequestLink} appearance={textAppearance(selectedObject)} onAppearance={(appearance) => setAppearance(selectedObject.id, appearance)} />}
-    <div ref={viewport} className="canvas-viewport" data-tool={tool} data-paper={row.paper_style} data-dark-paper={darkPaper(row.paper_color)} onPointerDownCapture={(event) => { if (event.pointerType === 'mouse' && event.button === 2) { rightPanMoved.current = false; rightClickHandled.current = false; } }} onPointerDown={(event) => { if (contextMenu) setContextMenu(null); onPointerDown(event); }} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={onPointerCancel} onLostPointerCapture={onPointerCancel} onWheel={onWheel} onDragOver={(event) => event.preventDefault()} onDrop={onDrop} onContextMenu={onViewportContextMenu} style={{ '--ui-paper': row.paper_color, '--ui-paper-line': paperLines(row.paper_color), '--paper-foreground': darkPaper(row.paper_color) ? '#ffffff' : '#182334' } as React.CSSProperties}>
+    <div className="canvas-workspace">
+    <div id={viewportId} ref={viewport} className="canvas-viewport" data-tool={tool} data-paper={row.paper_style} data-dark-paper={darkPaper(row.paper_color)} onPointerDownCapture={(event) => { if (event.pointerType === 'mouse' && event.button === 2) { rightPanMoved.current = false; rightClickHandled.current = false; } }} onPointerDown={(event) => { if (contextMenu) setContextMenu(null); onPointerDown(event); }} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={onPointerCancel} onLostPointerCapture={onPointerCancel} onWheel={onWheel} onDragOver={(event) => event.preventDefault()} onDrop={onDrop} onContextMenu={onViewportContextMenu} style={{ '--ui-paper': row.paper_color, '--ui-paper-line': paperLines(row.paper_color), '--paper-foreground': darkPaper(row.paper_color) ? '#ffffff' : '#182334' } as React.CSSProperties}>
       {row.paper_style !== 'blank' && <div className={`paper-pattern paper-${row.paper_style}`} aria-hidden="true" style={{ backgroundSize: row.paper_style === 'lines' ? `100% ${32 * camera.zoom}px` : `${24 * camera.zoom}px ${24 * camera.zoom}px`, transform: `translate(${row.paper_style === 'lines' ? 0 : camera.x % (24 * camera.zoom)}px, ${camera.y % ((row.paper_style === 'lines' ? 32 : 24) * camera.zoom)}px)` }} />}
       <div className="canvas-world" style={worldStyle}>
         {visibleObjects.map((object) => <div key={object.id} className={`canvas-object object-${object.type} ${selected.includes(object.id) ? 'selected' : ''} ${activeDoc === object.id ? 'doc-active' : ''} ${object.type === 'text' && textAppearance(object).color && textAppearance(object).opacity > 0 ? 'boxed-note' : ''} ${object.type === 'document' && (object.payload as { presentation?: string }).presentation === 'printout' ? `printout printout-${(object.payload as { format: string }).format}` : ''} ${fileNeedsTile(object, extensions) ? 'file-tile-object' : ''}`} data-object-id={object.id} style={{ left: object.x, top: object.y, width: object.width, height: object.height, zIndex: attachmentMenuId === object.id ? 2147483646 : object.z_index, ...(object.type === 'text' ? { backgroundColor: paperColor(textAppearance(object)) } : {}) }} onPointerDown={(event) => { if (tool === 'select' && object.type !== 'text') startObjectGesture(event, object, 'move'); }}>
@@ -668,6 +671,12 @@ const Canvas = forwardRef<CanvasHandle, Props>(function Canvas({ page, row, init
         </>}
       </div>}
       <div className="canvas-zoom"><button onClick={() => zoomAt(0.8, { x: viewportSize.width / 2, y: viewportSize.height / 2 })}><Minus size={15} /></button><span>{Math.round(camera.zoom * 100)}%</span><button onClick={() => zoomAt(1.25, { x: viewportSize.width / 2, y: viewportSize.height / 2 })}><Plus size={15} /></button><button title="Reset view" onClick={() => updateCamera({ x: 0, y: 0, zoom: 1 })}><Maximize2 size={15} /></button></div>
+    </div>
+    <CanvasScrollbar canvasId={viewportId} height={viewportSize.height} objects={objects} camera={camera} onScroll={(top) => {
+      const current = cameraRef.current;
+      const y = -top * current.zoom;
+      if (y !== current.y) updateCamera({ ...current, y });
+    }} />
     </div>
   </div>;
 });
