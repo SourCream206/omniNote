@@ -49,6 +49,9 @@ jobs:
       - run: npm test
       - run: cargo test --manifest-path crates/workspace-core/Cargo.toml --locked
       - run: cargo test --manifest-path tauri-v2/src-tauri/Cargo.toml --lib --locked
+      - name: Test Spotify controls on Linux D-Bus
+        if: runner.os == 'Linux'
+        run: dbus-run-session -- cargo test --manifest-path tauri-v2/src-tauri/Cargo.toml --lib --locked reads_and_controls_a_spotify_mpris_player -- --ignored
       - name: Require updater signing key
         shell: bash
         env:

@@ -11,6 +11,6 @@ assert.ok(!catalog.extensions.some((entry) => entry.id === 'omninote.contributio
 assert.ok(!fs.existsSync(path.join(__dirname, '..', 'marketplace', 'dist', 'omninote.contributions-1.0.0.zip')));
 const extensionsPage = fs.readFileSync(path.join(dist, 'extensions', 'index.html'), 'utf8');
 assert.match(extensionsPage, /<h2>Spotify<\/h2>/);
-assert.match(extensionsPage, /Bundled on Windows/);
+assert.match(extensionsPage, /Bundled on Windows and Linux/);
 assert.doesNotMatch(extensionsPage, /Insert today.s date/i);
 console.log('Published marketplace catalog checks passed');

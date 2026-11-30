@@ -10,7 +10,7 @@ Download the Windows x64 installer, the universal macOS DMG, or a Linux x86_64 p
 
 On an existing desktop installation, open **Settings → Check for updates** to install the latest signed update. See the distribution guide for upgrade instructions on older Arch installations. [Desktop installers and updates](docs/DISTRIBUTION.md)
 
-On Arch Linux, download the `.pkg.tar.zst` file and install it with `sudo pacman -U` followed by the file's full path. For example, if you downloaded v0.1.14 to Downloads, run `sudo pacman -U "$HOME/Downloads/omninote-bin-0.1.14-1-x86_64.pkg.tar.zst"`. Replace the filename with the version you downloaded.
+On Arch Linux, download the `.pkg.tar.zst` file and install it with `sudo pacman -U` followed by the file's full path. For example, if you downloaded v0.1.15 to Downloads, run `sudo pacman -U "$HOME/Downloads/omninote-bin-0.1.15-1-x86_64.pkg.tar.zst"`. Replace the filename with the version you downloaded.
 
 The macOS DMG supports Apple Silicon and Intel. It uses ad hoc signing and may require approval in **System Settings → Privacy & Security** on first launch. Apple notarization is pending.
 

@@ -1,6 +1,10 @@
 use crate::WorkspaceState;
 use serde::{Deserialize, Serialize};
 use tauri::State;
+#[cfg(target_os = "linux")]
+mod linux;
+#[cfg(target_os = "linux")]
+use self::linux::{read_playback, read_track};
 #[cfg(windows)]
 use windows::Media::Control::{
     GlobalSystemMediaTransportControlsSession as Session,
@@ -8,9 +12,9 @@ use windows::Media::Control::{
     GlobalSystemMediaTransportControlsSessionPlaybackStatus as Status,
 };
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 const EXTENSION_ID: &str = "omninote.spotify";
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 const PLAYBACK_PERMISSION: &str = "spotify.playback";
 
 #[derive(Deserialize)]
@@ -38,7 +42,7 @@ pub(super) struct Track {
     artist: String,
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 pub(super) fn install(
     workspace: &omninote_workspace_core::Workspace,
 ) -> Result<(), omninote_workspace_core::WorkspaceError> {
@@ -65,7 +69,7 @@ pub(super) fn install(
     )
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 fn playback_granted(extensions: &[serde_json::Value]) -> bool {
     extensions.iter().any(|entry| {
         entry["manifest"]["id"] == EXTENSION_ID
@@ -80,7 +84,7 @@ fn playback_granted(extensions: &[serde_json::Value]) -> bool {
     })
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 fn require_playback_grant(state: &WorkspaceState) -> Result<(), String> {
     let extensions = state
         .0
@@ -100,19 +104,17 @@ pub(super) async fn spotify_playback(
     state: State<'_, WorkspaceState>,
     action: PlaybackAction,
 ) -> Result<Option<Playback>, String> {
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "linux"))]
     {
         require_playback_grant(&state)?;
-        tauri::async_runtime::spawn_blocking(move || {
-            with_spotify_session(|session| playback(session, action))
-        })
-        .await
-        .map_err(|_| "Spotify playback is unavailable.".to_owned())?
+        tauri::async_runtime::spawn_blocking(move || read_playback(action))
+            .await
+            .map_err(|_| "Spotify playback is unavailable.".to_owned())?
     }
-    #[cfg(not(windows))]
+    #[cfg(not(any(windows, target_os = "linux")))]
     {
         let _ = (state, action);
-        Err("Spotify playback controls are available on Windows.".into())
+        Err("Spotify playback controls are available on Windows and Linux.".into())
     }
 }
 
@@ -120,18 +122,28 @@ pub(super) async fn spotify_playback(
 pub(super) async fn spotify_track(
     state: State<'_, WorkspaceState>,
 ) -> Result<Option<Track>, String> {
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "linux"))]
     {
         require_playback_grant(&state)?;
-        tauri::async_runtime::spawn_blocking(|| with_spotify_session(track))
+        tauri::async_runtime::spawn_blocking(read_track)
             .await
             .map_err(|_| "Spotify track details are unavailable.".to_owned())?
     }
-    #[cfg(not(windows))]
+    #[cfg(not(any(windows, target_os = "linux")))]
     {
         let _ = state;
-        Err("Spotify playback controls are available on Windows.".into())
+        Err("Spotify playback controls are available on Windows and Linux.".into())
     }
+}
+
+#[cfg(windows)]
+fn read_playback(action: PlaybackAction) -> Result<Option<Playback>, String> {
+    with_spotify_session(|session| playback(session, action))
+}
+
+#[cfg(windows)]
+fn read_track() -> Result<Option<Track>, String> {
+    with_spotify_session(track)
 }
 
 #[cfg(windows)]
@@ -159,9 +171,9 @@ fn confirmed_playing(status: Status) -> Option<bool> {
     }
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 fn confirm_playback(
-    mut read_status: impl FnMut() -> Result<Status, String>,
+    mut read_playing: impl FnMut() -> Result<Option<bool>, String>,
     playing: bool,
     timeout: std::time::Duration,
 ) -> Result<(), String> {
@@ -169,7 +181,7 @@ fn confirm_playback(
 
     let deadline = Instant::now() + timeout;
     loop {
-        if confirmed_playing(read_status()?) == Some(playing) {
+        if read_playing()? == Some(playing) {
             return Ok(());
         }
         let remaining = deadline.saturating_duration_since(Instant::now());
@@ -208,6 +220,7 @@ fn set_playing(session: &Session, playing: bool) -> Result<(), String> {
             session
                 .GetPlaybackInfo()
                 .and_then(|info| info.PlaybackStatus())
+                .map(confirmed_playing)
                 .map_err(unavailable)
         },
         playing,
@@ -320,14 +333,14 @@ mod tests {
         ] {
             let mut updates = [old, Status::Changing, new].into_iter();
             confirm_playback(
-                || Ok(updates.next().unwrap()),
+                || Ok(confirmed_playing(updates.next().unwrap())),
                 playing,
                 Duration::from_secs(1),
             )
             .expect("the stable target state should confirm the change");
             assert_eq!(updates.next(), None);
         }
-        assert!(confirm_playback(|| Ok(Status::Changing), false, Duration::ZERO).is_err());
+        assert!(confirm_playback(|| Ok(None), false, Duration::ZERO).is_err());
     }
 
     #[test]

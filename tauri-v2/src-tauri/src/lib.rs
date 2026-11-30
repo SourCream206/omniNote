@@ -26,7 +26,7 @@ const RETIRED_DATE_EXTENSION_ID: &str = "whiteboard.date-insert";
 fn platform_capabilities() -> Value {
     json!({
         "mobile": cfg!(mobile), "extensions": cfg!(desktop),
-        "inkSearch": cfg!(windows), "spotifyPlayback": cfg!(windows)
+        "inkSearch": cfg!(windows), "spotifyPlayback": cfg!(any(windows, target_os = "linux"))
     })
 }
 
@@ -338,7 +338,7 @@ pub fn run() {
             let path = parent.join("Default");
             let previous = app.path().document_dir().ok().map(|dir| dir.join("omniNote").join("workspaces").join("Default"));
             let workspace = open_workspace_at(&path, previous.as_deref())?;
-            #[cfg(windows)]
+            #[cfg(any(windows, target_os = "linux"))]
             if let Err(error) = spotify::install(&workspace) {
                 eprintln!("Could not register the Spotify extension: {error}");
             }

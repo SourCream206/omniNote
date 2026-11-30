@@ -32,7 +32,7 @@ Extensions are directories under the active workspace's `extensions/` folder. Ea
 
 `examples/contributions/` is a development fixture for extension API tests.
 
-On Windows, turn on the bundled **Spotify** extension and allow playback access. Click the green icon in the top bar to see the current track and control the Spotify desktop app. Start a song in Spotify to establish a playback session. The extension communicates with Windows media controls locally.
+On Windows and Linux, turn on the bundled **Spotify** extension and allow playback access. Start a song in the Spotify desktop app, then click the green icon in the omniNote top bar to see the track and control playback. On Linux, Spotify must expose its MPRIS player on the same desktop D-Bus session as omniNote.
 
 ## Manifest
 
