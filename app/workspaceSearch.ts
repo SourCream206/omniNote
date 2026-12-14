@@ -6,9 +6,10 @@ type SearchSnapshot = Pick<Snapshot, 'nodes' | 'objects' | 'assets' | 'documentP
 
 function textOf(value: unknown): string {
   if (!value || typeof value !== 'object') return '';
-  const node = value as { text?: unknown; content?: unknown[] };
+  const node = value as { text?: unknown; type?: string; content?: unknown[] };
+  if (node.type === 'hardBreak') return ' ';
   if (typeof node.text === 'string') return node.text;
-  return Array.isArray(node.content) ? node.content.map(textOf).join(' ') : '';
+  return Array.isArray(node.content) ? node.content.map(textOf).join(node.type === 'paragraph' || node.type === 'heading' ? '' : ' ') : '';
 }
 
 function notebookFor(nodes: Map<string, TreeNode>, pageId: string | null): string | null {
@@ -22,10 +23,7 @@ function notebookFor(nodes: Map<string, TreeNode>, pageId: string | null): strin
   return null;
 }
 
-function excerpt(value: string, query: string): string {
-  const clean = value.replace(/\s+/g, ' ').trim();
-  const index = clean.toLocaleLowerCase().indexOf(query);
-  if (index < 0) return clean.slice(0, 110);
+function excerpt(clean: string, index: number): string {
   const start = Math.max(0, index - 36);
   return `${start ? '…' : ''}${clean.slice(start, start + 110)}${start + 110 < clean.length ? '…' : ''}`;
 }
@@ -36,7 +34,7 @@ function objectText(object: CanvasObject): string {
   return '';
 }
 
-export function inkStrokesForPage(objects: readonly CanvasObject[], pageId: string): InkSearchStroke[] {
+export function inkStrokesForPage(objects: readonly CanvasObject[], pageId: string, ids?: string[]): InkSearchStroke[] {
   const strokes: InkSearchStroke[] = [];
   for (const object of objects) {
     if (object.type !== 'ink' || object.page_id !== pageId) continue;
@@ -49,20 +47,23 @@ export function inkStrokesForPage(objects: readonly CanvasObject[], pageId: stri
       const y = object.y + point.y;
       if (Number.isFinite(x) && Number.isFinite(y)) stroke.push([x, y]);
     }
-    if (stroke.length) strokes.push(stroke);
+    if (stroke.length) { strokes.push(stroke); ids?.push(object.id); }
   }
   return strokes;
 }
 
-export function searchWorkspace(snapshot: SearchSnapshot, mode: SearchMode, activePageId: string | null, input: string, inkLines: readonly InkSearchLine[] = []): SearchHit[] {
-  const query = input.trim().toLocaleLowerCase();
-  if (!query && mode !== 'open') return [];
+// Build searchable text once per data revision, independent of camera and query changes.
+export function buildSearchIndex(snapshot: SearchSnapshot, mode: SearchMode, activePageId: string | null, inkLines: readonly InkSearchLine[] = []) {
+  const entries: { hit: SearchHit; normalized: string; content: string }[] = [];
+  function add(hit: SearchHit, value: string) {
+    const content = value.replace(/\s+/g, ' ').trim();
+    if (content || mode === 'open') entries.push({ hit, normalized: content.toLocaleLowerCase(), content });
+  }
   const nodes = new Map(snapshot.nodes.map((node) => [node.id, node]));
   const notebookId = notebookFor(nodes, activePageId) ?? snapshot.nodes.find((node) => node.kind === 'notebook')?.id ?? null;
-  const hits: SearchHit[] = [];
   const objectsByPage = new Map<string, CanvasObject[]>();
   if (mode !== 'open') for (const object of snapshot.objects) {
-    if (!['text', 'document', 'image', 'audio', 'video'].includes(object.type)) continue;
+    if (mode === 'tab' && object.page_id !== activePageId || object.type === 'ink' || object.type === 'extension') continue;
     const objects = objectsByPage.get(object.page_id) ?? [];
     objects.push(object);
     objectsByPage.set(object.page_id, objects);
@@ -71,24 +72,30 @@ export function searchWorkspace(snapshot: SearchSnapshot, mode: SearchMode, acti
   const documentNames = new Map(snapshot.documentPages.map((item) => [item.page_id, assetNames.get(item.asset_id) ?? '']));
   for (const page of snapshot.nodes) {
     if (page.kind !== 'page' || mode === 'tab' && page.id !== activePageId || mode === 'notebook' && notebookFor(nodes, page.id) !== notebookId) continue;
-    if (!query || page.title.toLocaleLowerCase().includes(query)) hits.push({ pageId: page.id, title: page.title, excerpt: mode === 'open' ? '' : 'Page title', kind: 'page' });
-    if (mode !== 'open') {
-      const fileName = documentNames.get(page.id) ?? '';
-      if (fileName.toLocaleLowerCase().includes(query) && fileName !== page.title) hits.push({ pageId: page.id, title: page.title, excerpt: fileName, kind: 'file' });
-      for (const object of objectsByPage.get(page.id) ?? []) {
-        const content = objectText(object);
-        if (content.toLocaleLowerCase().includes(query)) hits.push({ pageId: page.id, objectId: object.id, title: page.title, excerpt: excerpt(content, query), kind: object.type === 'text' ? 'note' : 'file' });
-        if (hits.length >= 100) return hits;
-      }
+    const base = { pageId: page.id, title: page.title, excerpt: '' };
+    add({ ...base, excerpt: mode === 'open' ? '' : 'Page title', kind: 'page' }, page.title);
+    if (mode === 'open') continue;
+    const fileName = documentNames.get(page.id);
+    if (fileName && fileName !== page.title) add({ ...base, excerpt: fileName, kind: 'file' }, fileName);
+    for (const object of objectsByPage.get(page.id) ?? []) {
+      add({ ...base, objectId: object.id, kind: object.type === 'text' ? 'note' : 'file' }, objectText(object));
     }
-    if (mode === 'tab' && page.id === activePageId) for (const { text, bounds } of inkLines) {
-      const content = text.replace(/\s+/g, ' ').trim();
-      if (content.toLocaleLowerCase().includes(query)) {
-        hits.push({ pageId: page.id, title: page.title, excerpt: excerpt(content, query), kind: 'ink', inkBounds: bounds });
-      }
-      if (hits.length >= 100) return hits;
-    }
-    if (hits.length >= 100) return hits;
+    if (mode === 'tab') for (const line of inkLines) add({ ...base, kind: 'ink', inkBounds: line.bounds }, line.text);
   }
-  return hits;
+  return (input: string) => {
+    const query = input.trim().replace(/\s+/g, ' ').toLocaleLowerCase();
+    const hits: SearchHit[] = [];
+    if (!query && mode !== 'open') return hits;
+    for (const { hit, normalized, content } of entries) {
+      const index = normalized.indexOf(query);
+      if (index < 0) continue;
+      hits.push(hit.excerpt || mode === 'open' ? hit : { ...hit, excerpt: excerpt(content, index) });
+      if (hits.length === 100) break;
+    }
+    return hits;
+  };
+}
+
+export function searchWorkspace(snapshot: SearchSnapshot, mode: SearchMode, activePageId: string | null, input: string, inkLines?: readonly InkSearchLine[]) {
+  return buildSearchIndex(snapshot, mode, activePageId, inkLines)(input);
 }

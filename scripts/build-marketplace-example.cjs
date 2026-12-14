@@ -30,7 +30,9 @@ async function main() {
   }
   const catalog = { schemaVersion: 1, extensions };
   fs.writeFileSync(path.join(output, 'catalog.json'), JSON.stringify(catalog, null, 2));
-  fs.copyFileSync(path.resolve(__dirname, '..', 'marketplace', 'index.html'), path.join(output, 'index.html'));
+  for (const file of ['index.html', 'site.css', 'icon.png', 'preview.png', 'demo.mp4']) {
+    fs.copyFileSync(path.join(root, 'marketplace', file), path.join(output, file));
+  }
   fs.mkdirSync(path.join(output, 'extensions'), { recursive: true });
   fs.copyFileSync(path.resolve(__dirname, '..', 'marketplace', 'extensions', 'index.html'), path.join(output, 'extensions', 'index.html'));
   console.log(`Marketplace ready in ${output}`);

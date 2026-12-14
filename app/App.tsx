@@ -1,3 +1,4 @@
+import appIcon from "../marketplace/icon.png";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { BookOpen, ChevronDown, ChevronRight, Layers3, MoreHorizontal, Plus, Upload, X, Download, FileText, Puzzle, Grid2X2, Check, Search, Settings2, Minus, Maximize2, Minimize2, Copy, PanelRight } from 'lucide-react';
@@ -7,7 +8,7 @@ import wordIcon from './assets/material-icons/word.svg';
 import audioIcon from './assets/material-icons/audio.svg';
 import videoIcon from './assets/material-icons/video.svg';
 import type { Asset, CanvasObject, CanvasTool, Camera, ExtensionInfo, FolderIcon, MarketplaceEntry, MarketplaceSearch, NodeKind, PaperStyle, PlatformCapabilities, Snapshot, TreeNode, UpdateStatus } from './types';
-import Canvas, { type CanvasHandle } from './Canvas';
+import Canvas, { type CanvasHandle, type PageSession } from './Canvas';
 import MarketplacePanel from './MarketplacePanel';
 import DocumentPage from './DocumentPage';
 import SearchPanel from './SearchPanel';
@@ -42,7 +43,7 @@ function treeDropFor(nodes: TreeNode[], sourceId: string, targetId: string, poin
 }
 const firstPageIn = (nodes: TreeNode[], sectionId: string) => childrenOf(nodes, sectionId).find((node) => node.kind === 'page')?.id ?? null;
 const isNewTab = (id: string | null): id is string => Boolean(id?.startsWith('new-tab:'));
-const paperChoices: { style: PaperStyle; label: string }[] = [{ style: 'blank', label: 'Blank' }, { style: 'dots', label: 'Dots' }, { style: 'grid', label: 'Grid' }, { style: 'lines', label: 'Lines' }];
+const paperChoices: { style: PaperStyle; label: string }[] = [{ style: 'blank', label: 'Blank' }, { style: 'dots', label: 'Dots' }, { style: 'grid', label: 'Grid' }, { style: 'lines', label: 'Lines' }, { style: 'a4', label: 'A4 pages' }];
 const paperColors = ['#ffffff', '#fffaf0', '#e9f3e9', '#e9f0ff', '#242b36'];
 export default function App() {
   const [dialogRequest, setDialogRequest] = useState<{ title: string; message?: string; mode: 'text' | 'confirm'; action: string } | null>(null);
@@ -59,7 +60,6 @@ export default function App() {
   const [keybindings, setKeybindings] = useState(readKeybindings);
   const [mousePanButton, setMousePanButton] = useState(readMousePanButton);
   const [searchMode, setSearchMode] = useState<'tab' | 'notebook'>('tab');
-  const [searchQuery, setSearchQuery] = useState('');
   const [searchFocusToken, setSearchFocusToken] = useState(0);
   const [pendingSearchTarget, setPendingSearchTarget] = useState<SearchHit | null>(null);
   const [maximized, setMaximized] = useState(true);
@@ -89,12 +89,18 @@ export default function App() {
   const [focusMode, setFocusMode] = useState(false);
   const [focusScope, setFocusScope] = useState<FullscreenScope>('current');
   const [splitRatio, setSplitRatio] = useState(() => Math.min(80, Math.max(20, Number(localStorage.getItem('omninote.splitRatio')) || 50)));
+  const [printing, setPrinting] = useState<AbortController | null>(null);
   const [exportOpen, setExportOpen] = useState(false);
   const [paperOpen, setPaperOpen] = useState(false);
   const [insertOpen, setInsertOpen] = useState(false);
   const [sidebarWidth, setSidebarWidth] = useState(() => Math.min(380, Math.max(190, Number(localStorage.getItem('omninote.sidebarWidth')) || 230)));
   const [toast, setToast] = useState('');
   const [updateStatus, setUpdateStatus] = useState<UpdateStatus>({ state: 'unavailable', message: 'Updates are available in installed releases.' });
+  const [pageSessions] = useState(() => new Map<string, PageSession>());
+  useEffect(() => {
+    const open = new Set([...openTabs, ...rightTabs]);
+    for (const id of pageSessions.keys()) if (!open.has(id)) pageSessions.delete(id);
+  }, [openTabs, rightTabs, pageSessions]);
   const canvasRef = useRef<CanvasHandle>(null);
   const splitCanvasRef = useRef<CanvasHandle>(null);
   const exportRef = useRef<HTMLDivElement>(null);
@@ -507,7 +513,7 @@ export default function App() {
 
   function openSearch(mode: 'tab' | 'notebook') {
     setSearchMode(mode);
-    setSearchQuery('');
+    void (activePane === 1 ? splitCanvasRef.current : canvasRef.current)?.flushPendingSave().catch(notifyError);
     setSearchFocusToken((value) => value + 1);
     setActivePanel('search');
   }
@@ -553,10 +559,24 @@ export default function App() {
 
   useEffect(() => {
     const onShortcut = (event: KeyboardEvent) => {
-      if (event.defaultPrevented || event.repeat || event.isComposing || dialogRequest) return;
+      if (event.defaultPrevented || event.isComposing || dialogRequest) return;
       if ((event.target as Element | null)?.closest?.('[data-shortcut-capture]')) return;
       const canvas = activePane === 1 ? splitCanvasRef.current : canvasRef.current;
+      const key = event.key.toLowerCase();
+      if (canvas && (event.ctrlKey || event.metaKey) && !event.altKey && (key === 'z' || key === 'y' && !event.shiftKey)) {
+        // Text editors and native input fields own their own undo stacks.
+        if (isTypingTarget(event.target) && !(event.target as HTMLElement).matches('input[type=range], input[type=color]')) return;
+        event.preventDefault();
+        event.stopPropagation();
+        if (key === 'y' || event.shiftKey) canvas.redo();
+        else canvas.undo();
+        return;
+      }
+      if (event.repeat) return;
       const command = commandForEvent(event, keybindings);
+      if (canvas && !command && (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'p' && !event.altKey && !event.shiftKey) {
+        event.preventDefault(); void printPage(); return;
+      }
       if (command !== 'search.tab' && command !== 'search.notebook' && isTypingTarget(event.target)) return;
       if (!command) {
         if (canvas && keybindings['edit.paste'] !== 'Mod+V' && eventToShortcut(event) === 'Mod+V') {
@@ -577,6 +597,7 @@ export default function App() {
       }
       else if (command === 'search.tab') openSearch('tab');
       else if (command === 'search.notebook') openSearch('notebook');
+      else if (command === 'edit.selectAll') { if (!canvas) return; canvas.selectAll(); }
       else if (command === 'edit.copy') { if (!canvas?.copySelection()) return; }
       else if (command === 'edit.paste') { if (!canvas) return; void canvas.pasteClipboard(); }
       event.preventDefault();
@@ -584,7 +605,7 @@ export default function App() {
     };
     document.addEventListener('keydown', onShortcut, true);
     return () => document.removeEventListener('keydown', onShortcut, true);
-  }, [keybindings, activePageId, activePane, page?.parent_id, sectionId, nodes, dialogRequest, openTabs, rightTabs]);
+  }, [keybindings, activePageId, activePane, page?.parent_id, sectionId, nodes, dialogRequest, openTabs, rightTabs, printing]);
 
   function updatePage(pageIdValue: string, objects: CanvasObject[], camera: Camera) {
     setSnapshot((previous) => previous ? {
@@ -599,6 +620,17 @@ export default function App() {
       ...previous,
       pages: previous.pages.map((row) => row.id === pageIdValue ? { ...row, camera_x: camera.x, camera_y: camera.y, camera_zoom: camera.zoom } : row),
     } : previous);
+  }
+
+  async function printPage() {
+    const canvas = activePane === 1 ? splitCanvasRef.current : canvasRef.current;
+    if (!canvas || printing) return;
+    const controller = new AbortController();
+    setExportOpen(false);
+    setPrinting(controller);
+    try { await canvas.print(controller.signal); }
+    catch (error) { if (!controller.signal.aborted) notifyError(error); }
+    finally { setPrinting(null); }
   }
 
   async function changePaper(style: PaperStyle) {
@@ -709,7 +741,7 @@ export default function App() {
   const paperColor = activePageId && !snapshot.documentPages.some((item) => item.page_id === activePageId) ? snapshot.pages.find((row) => row.id === activePageId)?.paper_color ?? defaultPageColor : defaultPageColor;
   const toolbarActions = <>
     {activePageId && snapshot.documentPages.some((item) => item.page_id === activePageId) && annotationPages.has(activePageId) && <button className="header-button" onClick={() => setAnnotationPages((before) => { const next = new Set(before); next.delete(activePageId); return next; })}>View document</button>}
-    <div className="export-control" ref={exportRef}><button className="header-button" aria-expanded={exportOpen} onClick={() => setExportOpen((open) => !open)}><Download size={15} /> Export <ChevronDown size={13} /></button>{exportOpen && <div className="export-menu"><button disabled={!page} onClick={() => { setExportOpen(false); window.whiteboard.exportPagePdf().catch(notifyError); }}>Print current view / PDF</button><button onClick={() => { setExportOpen(false); Promise.resolve((activePane === 1 ? splitCanvasRef.current : canvasRef.current)?.flushPendingSave()).then(() => window.whiteboard.exportWorkspace()).catch(notifyError); }}>Workspace backup ZIP</button>{extensions.filter((item) => item.enabled).flatMap((item) => item.manifest.contributes.exporters ?? []).map((entry) => <button key={entry.command} onClick={() => { setExportOpen(false); runExtension(entry.command); }}>{entry.id}</button>)}</div>}</div>
+    <div className="export-control" ref={exportRef}><button className="header-button" aria-expanded={exportOpen} onClick={() => setExportOpen((open) => !open)}><Download size={15} /> Export <ChevronDown size={13} /></button>{exportOpen && <div className="export-menu"><button disabled={!page || Boolean(printing)} onClick={printPage}>Print / Save as PDF</button><button onClick={() => { setExportOpen(false); Promise.resolve((activePane === 1 ? splitCanvasRef.current : canvasRef.current)?.flushPendingSave()).then(() => window.whiteboard.exportWorkspace()).catch(notifyError); }}>Workspace backup ZIP</button>{extensions.filter((item) => item.enabled).flatMap((item) => item.manifest.contributes.exporters ?? []).map((entry) => <button key={entry.command} onClick={() => { setExportOpen(false); runExtension(entry.command); }}>{entry.id}</button>)}</div>}</div>
     <div className="paper-control" ref={paperRef}><button className="paper-button" aria-expanded={paperOpen} onClick={() => setPaperOpen((open) => !open)}><Grid2X2 size={15} /> Paper <ChevronDown size={13} /></button>{paperOpen && <div className="paper-menu">{paperChoices.map((choice) => <button key={choice.style} className={paperStyle === choice.style ? 'selected' : ''} onClick={() => changePaper(choice.style)}>{choice.label}{paperStyle === choice.style && <Check size={14} />}</button>)}</div>}</div>
     <div className="insert-control" ref={insertRef}><button className="header-button" aria-expanded={insertOpen} onClick={() => setInsertOpen((open) => !open)}><Upload size={15} /> Insert file <ChevronDown size={12} /></button>{insertOpen && <div className="insert-menu"><button onClick={() => insertFiles('block')}>As embedded block</button><button onClick={() => insertFiles('printout')}>As page printout <small>PDF or DOCX</small></button></div>}</div>
   </>;
@@ -717,8 +749,8 @@ export default function App() {
     const panePage = nodes.find((node) => node.id === id && node.kind === 'page');
     const documentAssetId = snapshot.documentPages.find((item) => item.page_id === id)?.asset_id;
     const documentAsset = snapshot.assets.find((item) => item.id === documentAssetId);
-    return <div className={`editor-pane ${activePane === pane ? 'active' : ''} ${fileDropPane === pane ? 'file-drop-target' : ''} ${tabGhost && tabDrop?.pane === pane && !tabDrop.targetId && !tabDrop.split ? 'drop-pane' : ''}`} data-pane={pane} onPointerDown={() => { setActivePane(pane); if (panePage) setSectionId(panePage.parent_id); }}>
-      {isNewTab(id) ? <NewTabPage snapshot={snapshot} onOpen={openPage} onCreate={() => { const parent = sectionId ?? nodes.find((node) => node.kind === 'notebook')?.id ?? null; if (parent) void createNode('page', parent); else void createNode('notebook', null); }} /> : panePage && documentAsset && !annotationPages.has(panePage.id) ? <DocumentPage key={`${pane}:${panePage.id}`} pageId={panePage.id} asset={documentAsset} extensions={extensions} toolbarTarget={activePane === pane ? toolbarHost : null} splitView={rightTabs.length > 0} onToggleFocus={toggleFocus} onAnnotate={() => { setActivePane(pane); setAnnotationPages((before) => new Set([...before, panePage.id])); if (!snapshot.objects.some((object) => object.page_id === panePage.id && object.type === 'document')) setPendingAnnotation(panePage.id); }} onError={notifyError} /> : panePage ? <Canvas key={`${pane}:${panePage.id}`} ref={pane === 0 ? canvasRef : splitCanvasRef} page={panePage} row={snapshot.pages.find((row) => row.id === panePage.id)!} initialObjects={snapshot.objects.filter((object) => object.page_id === panePage.id)} assets={snapshot.assets} nodes={nodes} extensions={extensions} tool={activeTool} mousePanButton={mousePanButton} onToolChange={setActiveTool} toolbarActions={activePane === pane ? toolbarActions : undefined} toolbarPortalTarget={toolbarHost} showToolbar={activePane === pane} focusMode={focusMode} splitView={rightTabs.length > 0} onToggleFocus={toggleFocus} onObjectsChange={updatePage} onCameraChange={updateCamera} onNavigatePage={navigatePage} onError={notifyError} onAssetImported={importedAsset} onRunExtension={runExtension} onRequestLink={() => ask('Add web link', 'https://', 'Add link')} /> : <div className="no-page"><Layers3 size={30} /><h2>Open a page</h2><p>Choose one from Explorer or the tabs.</p></div>}
+    return <div className={`editor-pane ${activePane === pane ? 'active' : ''} ${fileDropPane === pane ? 'file-drop-target' : ''} ${tabGhost && tabDrop?.pane === pane && !tabDrop.targetId && !tabDrop.split ? 'drop-pane' : ''}`} data-pane={pane} onPointerDownCapture={() => { setActivePane(pane); if (panePage) setSectionId(panePage.parent_id); }}>
+      {isNewTab(id) ? <NewTabPage snapshot={snapshot} onOpen={openPage} onCreate={() => { const parent = sectionId ?? nodes.find((node) => node.kind === 'notebook')?.id ?? null; if (parent) void createNode('page', parent); else void createNode('notebook', null); }} /> : panePage && documentAsset && !annotationPages.has(panePage.id) ? <DocumentPage key={`${pane}:${panePage.id}`} pageId={panePage.id} asset={documentAsset} extensions={extensions} toolbarTarget={activePane === pane ? toolbarHost : null} splitView={rightTabs.length > 0} onToggleFocus={toggleFocus} onAnnotate={() => { setActivePane(pane); setAnnotationPages((before) => new Set([...before, panePage.id])); if (!snapshot.objects.some((object) => object.page_id === panePage.id && object.type === 'document')) setPendingAnnotation(panePage.id); }} onError={notifyError} /> : panePage ? <Canvas pageSessions={pageSessions} inkRecognition={Boolean(platform.inkSearch)} key={`${pane}:${panePage.id}`} ref={pane === 0 ? canvasRef : splitCanvasRef} page={panePage} row={snapshot.pages.find((row) => row.id === panePage.id)!} initialObjects={snapshot.objects.filter((object) => object.page_id === panePage.id)} assets={snapshot.assets} nodes={nodes} extensions={extensions} tool={activeTool} mousePanButton={mousePanButton} onToolChange={setActiveTool} toolbarActions={activePane === pane ? toolbarActions : undefined} toolbarPortalTarget={toolbarHost} showToolbar={activePane === pane} focusMode={focusMode} splitView={rightTabs.length > 0} onToggleFocus={toggleFocus} onObjectsChange={updatePage} onCameraChange={updateCamera} onNavigatePage={navigatePage} onError={notifyError} onAssetImported={importedAsset} onRunExtension={runExtension} onRequestLink={() => ask('Add web link', 'https://', 'Add link')} /> : <div className="no-page"><Layers3 size={30} /><h2>Open a page</h2><p>Choose one from Explorer or the tabs.</p></div>}
     </div>;
   };
   const renderTabStrip = (pane: 0 | 1) => {
@@ -744,7 +776,7 @@ export default function App() {
 
   return <div className={`app-shell ${platform.mobile ? 'mobile' : ''} ${focusMode ? 'focus-mode' : ''} ${focusMode && focusScope === 'both' ? 'focus-both' : ''}`}>
     {spotifyEnabled && <SpotifyControls open={spotifyOpen} onOpen={() => void runExtension(SPOTIFY_OPEN_COMMAND)} onClose={closeSpotify} />}
-    {!platform.mobile && <header className="window-titlebar"><div className="window-logo" title="omniNote"><FileText size={17} /></div><div className="window-drag-region" data-tauri-drag-region /><div className="window-controls"><button title="Minimize" aria-label="Minimize window" onClick={() => window.whiteboard.windowAction('minimize')}><Minus size={15} /></button><button title={maximized ? 'Restore' : 'Maximize'} aria-label={maximized ? 'Restore window' : 'Maximize window'} onClick={() => window.whiteboard.windowAction('maximize').then(setMaximized)}>{maximized ? <Copy size={13} /> : <Maximize2 size={13} />}</button><button className="window-close" title="Close" aria-label="Close window" onClick={() => window.whiteboard.windowAction('close')}><X size={17} /></button></div></header>}
+    {!platform.mobile && <header className="window-titlebar"><div className="window-logo" title="omniNote"><img src={appIcon} width={22} height={22} alt="omniNote" /></div><div className="window-drag-region" data-tauri-drag-region /><div className="window-controls"><button title="Minimize" aria-label="Minimize window" onClick={() => window.whiteboard.windowAction('minimize')}><Minus size={15} /></button><button title={maximized ? 'Restore' : 'Maximize'} aria-label={maximized ? 'Restore window' : 'Maximize window'} onClick={() => window.whiteboard.windowAction('maximize').then(setMaximized)}>{maximized ? <Copy size={13} /> : <Maximize2 size={13} />}</button><button className="window-close" title="Close" aria-label="Close window" onClick={() => window.whiteboard.windowAction('close')}><X size={17} /></button></div></header>}
 
     <div className="app-body">
       <nav className="activity-rail" aria-label="Primary navigation"><button className={activePanel === 'explorer' ? 'active' : ''} title="Toggle notebooks and pages" aria-label="Toggle notebooks and pages" aria-expanded={activePanel === 'explorer'} onClick={() => setActivePanel((panel) => panel === 'explorer' ? null : 'explorer')}><BookOpen size={20} /></button><button className={activePanel === 'search' ? 'active' : ''} title="Search" aria-label="Search" aria-expanded={activePanel === 'search'} onClick={() => activePanel === 'search' ? setActivePanel('explorer') : openSearch('notebook')}><Search size={20} /></button>{platform.extensions && <button className={activePanel === 'extensions' ? 'active' : ''} title="Extensions" aria-label="Extensions" aria-expanded={activePanel === 'extensions'} onClick={() => setActivePanel((panel) => panel === 'extensions' ? null : 'extensions')}><Puzzle size={20} /></button>}{['available', 'downloaded'].includes(updateStatus.state) && <button className="update-trigger" title={`Install omniNote ${updateStatus.version ?? 'update'}`} aria-label={`Install update ${updateStatus.version ?? ''}`} onClick={promptUpdate}><Download size={19} /><span className="update-dot" /></button>}<button className={`settings-trigger ${activePanel === 'settings' ? 'active' : ''}`} title="Settings" aria-label="Settings" aria-expanded={activePanel === 'settings'} onClick={() => setActivePanel((panel) => panel === 'settings' ? null : 'settings')}><Settings2 size={20} /></button></nav>
@@ -757,7 +789,7 @@ export default function App() {
         </div>
         <button className="new-page" disabled={!section} onClick={() => section && createNode('page', section.id)}><Plus size={15} /> New page</button>
         {!!extensions.filter((item) => item.enabled).flatMap((item) => item.manifest.contributes.sidebar ?? []).length && <div className="sidebar-footer">{extensions.filter((item) => item.enabled).flatMap((item) => item.manifest.contributes.sidebar ?? []).map((entry) => <button key={entry.command} onClick={() => runExtension(entry.command)}><Puzzle size={16} /> {entry.label}</button>)}</div>}
-        </> : activePanel === 'search' ? <SearchPanel snapshot={snapshot} activePageId={isNewTab(activePageId) ? null : activePageId} mode={searchMode} query={searchQuery} focusToken={searchFocusToken} inkSearch={Boolean(platform.inkSearch)} onModeChange={(mode) => { setSearchMode(mode); setSearchQuery(''); setSearchFocusToken((value) => value + 1); }} onQueryChange={setSearchQuery} onOpen={openSearchHit} onClose={() => setActivePanel('explorer')} /> : activePanel === 'extensions' ? <ExtensionsPanel extensions={extensions} onToggle={toggleExtension} onSearch={searchMarketplace} onInstall={installMarketplace} onSetting={async (id, key, value) => { try { await window.whiteboard.setExtensionSetting(id, key, value); await refreshExtensions(); } catch (error) { notifyError(error); } }} /> : <SettingsPanel theme={theme} onThemeChange={(value) => { setTheme(value); setUiColor(''); }} accentColor={accentColor} onAccentChange={setAccentColor} uiColor={uiColor} onUiColorChange={setUiColor} pageColor={paperColor} onPageColorChange={(value) => void changePaperColor(value)} keybindings={keybindings} onBindingChange={(command, shortcut) => setKeybindings((before) => ({ ...before, [command]: shortcut }))} onResetBindings={() => { setKeybindings({ ...DEFAULT_BINDINGS }); setMousePanButton('middle'); }} mousePanButton={mousePanButton} onMousePanButtonChange={setMousePanButton} updateStatus={updateStatus} onCheckUpdates={checkUpdates} directory={snapshot.directory} onOpenWorkspace={() => window.whiteboard.openWorkspaceFolder().catch(notifyError)} />}
+        </> : activePanel === 'search' ? <SearchPanel snapshot={snapshot} activePageId={isNewTab(activePageId) ? null : activePageId} mode={searchMode} focusToken={searchFocusToken} inkSearch={Boolean(platform.inkSearch)} onModeChange={(mode) => { setSearchMode(mode); setSearchFocusToken((value) => value + 1); }} onOpen={openSearchHit} onClose={() => setActivePanel('explorer')} /> : activePanel === 'extensions' ? <ExtensionsPanel extensions={extensions} onToggle={toggleExtension} onSearch={searchMarketplace} onInstall={installMarketplace} onSetting={async (id, key, value) => { try { await window.whiteboard.setExtensionSetting(id, key, value); await refreshExtensions(); } catch (error) { notifyError(error); } }} /> : <SettingsPanel theme={theme} onThemeChange={(value) => { setTheme(value); setUiColor(''); }} accentColor={accentColor} onAccentChange={setAccentColor} uiColor={uiColor} onUiColorChange={setUiColor} pageColor={paperColor} onPageColorChange={(value) => void changePaperColor(value)} keybindings={keybindings} onBindingChange={(command, shortcut) => setKeybindings((before) => ({ ...before, [command]: shortcut }))} onResetBindings={() => { setKeybindings({ ...DEFAULT_BINDINGS }); setMousePanButton('middle'); }} mousePanButton={mousePanButton} onMousePanButtonChange={setMousePanButton} updateStatus={updateStatus} onCheckUpdates={checkUpdates} directory={snapshot.directory} onOpenWorkspace={() => window.whiteboard.openWorkspaceFolder().catch(notifyError)} />}
         <div className="sidebar-width-resizer" role="separator" aria-label="Resize sidebar" aria-orientation="vertical" aria-valuemin={190} aria-valuemax={380} aria-valuenow={sidebarWidth} tabIndex={0} onPointerDown={resizeSidebar} onKeyDown={(event) => { if (event.key === 'ArrowLeft') setSidebarWidth((size) => Math.max(190, size - 10)); if (event.key === 'ArrowRight') setSidebarWidth((size) => Math.min(380, size + 10)); }} />
       </aside>}
       <main className="editor-area" style={{ '--split-percent': `${splitRatio}%` } as React.CSSProperties} onDragOverCapture={(event) => { if (!event.dataTransfer.types.includes('Files')) return; event.preventDefault(); event.dataTransfer.dropEffect = 'copy'; setFileDropPane((event.target as HTMLElement).closest('.canvas-viewport') ? null : paneAtDrop(event)); }} onDragLeave={(event) => { const bounds = event.currentTarget.getBoundingClientRect(); if (event.clientX <= bounds.left || event.clientX >= bounds.right || event.clientY <= bounds.top || event.clientY >= bounds.bottom) setFileDropPane(null); }} onDropCapture={(event) => { if (!event.dataTransfer.files.length) return; setFileDropPane(null); if ((event.target as HTMLElement).closest('.canvas-viewport')) return; event.preventDefault(); event.stopPropagation(); void openDroppedFiles(Array.from(event.dataTransfer.files), paneAtDrop(event)).catch(notifyError); }}>
@@ -772,6 +804,7 @@ export default function App() {
     {treeDrag && <div className="drag-ghost tree-ghost" style={{ left: treeDrag.x + 12, top: treeDrag.y + 12 }} aria-hidden="true"><FileText size={14} />{nodes.find((item) => item.id === treeDrag.id)?.title}</div>}
 
     {dialogRequest && <div className="modal-backdrop" onClick={() => finishDialog(null)}><form className="modal input-dialog" onClick={(event) => event.stopPropagation()} onSubmit={(event) => { event.preventDefault(); finishDialog(dialogRequest.mode === 'confirm' ? 'yes' : dialogValue.trim()); }} onKeyDown={(event) => { if (event.key === 'Escape') finishDialog(null); }}><div className="modal-head"><h2>{dialogRequest.title}</h2><button className="icon-button" type="button" onClick={() => finishDialog(null)}><X size={18} /></button></div>{dialogRequest.message && <p>{dialogRequest.message}</p>}{dialogRequest.mode === 'text' && <input autoFocus aria-label={dialogRequest.title} value={dialogValue} onChange={(event) => setDialogValue(event.target.value)} maxLength={200} required />}<div className="dialog-actions"><button type="button" onClick={() => finishDialog(null)}>Cancel</button><button type="submit" className={dialogRequest.action === 'Delete' ? 'danger' : 'primary'}>{dialogRequest.action}</button></div></form></div>}
+    {printing && <div className="toast" role="status">Preparing A4 pages… <button onClick={() => printing.abort()}>Cancel</button></div>}
     {toast && <div className="toast" role="status">{toast}<button aria-label="Dismiss notification" onClick={() => setToast('')}><X size={13} /></button></div>}
   </div>;
 }

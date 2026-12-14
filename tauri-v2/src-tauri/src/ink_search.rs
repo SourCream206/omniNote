@@ -6,6 +6,8 @@ type Stroke = Vec<[f32; 2]>;
 pub(super) struct InkLine {
     text: String,
     bounds: InkBounds,
+    #[serde(rename = "strokeIndices")]
+    stroke_indices: Vec<usize>,
 }
 
 #[derive(Serialize)]
@@ -63,7 +65,8 @@ fn recognize(strokes: &[Stroke]) -> Result<Vec<InkLine>, String> {
         let analyzer = InkAnalyzer::new()?;
         let builder = InkStrokeBuilder::new()?;
 
-        for stroke in strokes.iter().filter(|stroke| !stroke.is_empty()) {
+        let mut indices = std::collections::HashMap::new();
+        for (index, stroke) in strokes.iter().enumerate().filter(|(_, stroke)| !stroke.is_empty()) {
             let points: Vec<_> = stroke
                 .iter()
                 .map(|&[x, y]| Point {
@@ -73,7 +76,9 @@ fn recognize(strokes: &[Stroke]) -> Result<Vec<InkLine>, String> {
                 .collect();
             let stroke = builder.CreateStroke(&IIterable::<Point>::from(points))?;
             analyzer.AddDataForStroke(&stroke)?;
-            analyzer.SetStrokeDataKind(stroke.Id()?, InkAnalysisStrokeKind::Writing)?;
+            let id = stroke.Id()?;
+            indices.insert(id, index);
+            analyzer.SetStrokeDataKind(id, InkAnalysisStrokeKind::Writing)?;
         }
 
         analyzer.AnalyzeAsync()?.join()?;
@@ -88,7 +93,10 @@ fn recognize(strokes: &[Stroke]) -> Result<Vec<InkLine>, String> {
                 continue;
             }
             let rect = line.BoundingRect()?;
+            let stroke_indices = line.GetStrokeIds()?.into_iter()
+                .filter_map(|id| indices.get(&id).copied()).collect();
             lines.push(InkLine {
+                stroke_indices,
                 text,
                 bounds: InkBounds {
                     x: rect.X + origin[0],
@@ -139,11 +147,12 @@ mod tests {
         assert!(
             lines
                 .iter()
-                .any(|line| line.text.to_lowercase().contains("hello") && line.bounds.x < 0.0),
+                .any(|line| line.text.to_lowercase().contains("hello") && line.bounds.x < 0.0 && (0..10).all(|i| line.stroke_indices.contains(&i))
+                    && line.stroke_indices.iter().all(|&i| i < strokes.len())),
             "expected HELLO at its original canvas position, got {:?}",
             lines
                 .iter()
-                .map(|line| line.text.as_str())
+                .map(|line| (&line.text, &line.stroke_indices))
                 .collect::<Vec<_>>()
         );
     }

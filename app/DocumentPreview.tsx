@@ -107,14 +107,7 @@ export default function DocumentPreview({ object, asset, viewer, interactive, fu
     let live = true;
     const run = async () => {
       try {
-        let content: string;
-        if (format === 'docx') content = await renderDocx(bytes, printout, fullDocument);
-        else if (format === 'xlsx') content = await renderXlsx(bytes);
-        else if (format === 'pptx') content = await renderPptx(bytes);
-        else if (['txt','md','markdown','html','htm'].includes(format)) {
-          const source = new TextDecoder().decode(bytes);
-          content = format === 'txt' ? htmlDocument(`<pre>${escapeHtml(source)}</pre>`) : format === 'md' || format === 'markdown' ? htmlDocument(DOMPurify.sanitize(await (await import('marked')).marked.parse(source))) : htmlDocument(DOMPurify.sanitize(source));
-        } else content = htmlDocument('<p>No in-canvas viewer is installed for this file type. Use <strong>Open original</strong>.</p>');
+        const content = await documentHtml(bytes, format, printout, fullDocument);
         if (live) setHtml(content);
       } catch (reason) { if (live) setError(reason instanceof Error ? reason.message : String(reason)); }
     };
@@ -238,3 +231,17 @@ async function renderPptx(bytes: Uint8Array) {
   }
   return htmlDocument(html.join(''));
 }
+
+export async function documentHtml(bytes: Uint8Array, format: string, printout: boolean, fullDocument = false) {
+  let content: string;
+  if (format === 'docx') content = await renderDocx(bytes, printout, fullDocument);
+  else if (format === 'xlsx') content = await renderXlsx(bytes);
+  else if (format === 'pptx') content = await renderPptx(bytes);
+  else if (['txt','md','markdown','html','htm'].includes(format)) {
+    const source = new TextDecoder().decode(bytes);
+    content = format === 'txt' ? htmlDocument(`<pre>${escapeHtml(source)}</pre>`) : format === 'md' || format === 'markdown' ? htmlDocument(DOMPurify.sanitize(await (await import('marked')).marked.parse(source))) : htmlDocument(DOMPurify.sanitize(source));
+  } else content = htmlDocument('<p>No in-canvas viewer is installed for this file type. Use <strong>Open original</strong>.</p>');
+  return content;
+}
+
+export { pdfjs };

@@ -7,21 +7,23 @@ type Drag = { pointerId: number; range: Range; trackTop: number; travel: number;
 
 const clamp = (value: number, min: number, max: number) => Math.max(min, Math.min(max, value));
 
-export default function CanvasScrollbar({ objects, camera, height, canvasId, onScroll }: {
+export default function CanvasScrollbar({ objects, camera, height, canvasId, onScroll, paper }: {
   objects: CanvasObject[];
+  paper?: { y: number; count: number; height: number } | null;
   camera: Camera;
   height: number;
   canvasId: string;
   onScroll(y: number): void;
 }) {
   const content = useMemo(() => {
+    if (paper) return { top: paper.y, bottom: paper.y + paper.height * paper.count };
     let top = 0, bottom = 0;
     for (const object of objects) {
       top = Math.min(top, object.y);
       bottom = Math.max(bottom, object.y + object.height);
     }
     return { top, bottom };
-  }, [objects]);
+  }, [objects, paper]);
 
   const liveDrag = useRef<Drag | null>(null);
   const [dragRange, setDragRange] = useState<Range | null>(null);

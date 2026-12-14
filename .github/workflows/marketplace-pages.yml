@@ -9,6 +9,10 @@ on:
       - 'marketplace/registry.json'
       - 'scripts/build-marketplace-example.cjs'
       - 'marketplace/index.html'
+      - 'marketplace/icon.png'
+      - 'marketplace/site.css'
+      - 'marketplace/preview.png'
+      - 'marketplace/demo.mp4'
       - 'marketplace/extensions/index.html'
       - 'package-lock.json'
   workflow_dispatch:

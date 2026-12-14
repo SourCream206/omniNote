@@ -3,71 +3,79 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#ffffff">
+  <meta name="theme-color" content="#fafbf8">
   <meta name="description" content="Download omniNote, a local-first desktop workspace for notes, documents, and ink.">
+  <link rel="icon" type="image/png" href="icon.png">
   <title>omniNote — Download</title>
+  <link rel="stylesheet" href="site.css">
   <style>
-    :root { color-scheme: light; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; color: #1d1d1f; background: #fff; }
-    * { box-sizing: border-box; }
-    [hidden] { display: none !important; }
-    ::selection { color: #fff; background: #333; }
-    body { min-height: 100vh; margin: 0; }
-    a { color: inherit; }
-    .shell { width: min(100% - 48px, 840px); margin: 0 auto; }
-    header { min-height: 72px; display: flex; align-items: center; justify-content: space-between; border-bottom: 1px solid #e5e5e7; }
-    .brand { display: inline-flex; align-items: center; gap: 10px; text-decoration: none; font-size: 16px; font-weight: 700; letter-spacing: -.025em; }
-    .brand svg { color: #1d1d1f; }
-    .header-links { display: flex; gap: 20px; }
-    .header-link, .minor-link { color: #55555a; font-size: 13px; text-decoration: none; }
-    .header-link:hover, .minor-link:hover { color: #1d1d1f; text-decoration: underline; text-underline-offset: 3px; }
-    main { max-width: 710px; padding: clamp(64px, 9vw, 96px) 0 80px; }
-    h1 { margin: 0; font-size: clamp(38px, 6vw, 52px); line-height: 1.12; font-weight: 650; letter-spacing: -.035em; }
-    .intro { max-width: 580px; margin: 15px 0 42px; color: #55555a; font-size: 17px; line-height: 1.55; }
-    .downloads { display: grid; gap: 1px; background: #e5e5e7; border-top: 1px solid #e5e5e7; border-bottom: 1px solid #e5e5e7; }
-    .download-row { display: flex; align-items: center; justify-content: space-between; gap: 20px; padding: 23px 0; background: #fff; }
-    .download-row h2 { margin: 0 0 5px; font-size: 17px; font-weight: 650; }
-    .download-row p { margin: 0; color: #6e6e73; font-size: 13px; font-variant-numeric: tabular-nums; }
-    .download { display: inline-flex; align-items: center; justify-content: center; gap: 10px; min-height: 44px; padding: 0 17px; border-radius: 6px; background: #1d1d1f; color: white; font-size: 14px; font-weight: 650; text-decoration: none; white-space: nowrap; }
-    .download:hover { background: #3a3a3c; }
-    .download:active { background: #55555a; }
-    .download:focus-visible, a:focus-visible { outline: 2px solid #1d1d1f; outline-offset: 3px; }
-    .download svg { width: 17px; height: 17px; }
-    .linux-links { display: flex; flex-wrap: wrap; gap: 10px 18px; justify-content: flex-end; }
-    .linux-links a { color: #1d1d1f; font-size: 14px; font-weight: 600; text-decoration: underline; text-underline-offset: 3px; }
-    .linux-links a:hover { color: #55555a; }
-    .release-links { display: flex; flex-wrap: wrap; gap: 10px 24px; margin-top: 19px; }
-    @media (max-width: 560px) { .shell { width: min(100% - 36px, 840px); } .header-links { gap: 12px; } .download-row { align-items: flex-start; flex-direction: column; gap: 18px; } .download { width: 100%; } .linux-links { justify-content: flex-start; } .intro { font-size: 16px; } main { padding-bottom: 64px; } }
+    .release-links, .download, .download-row { display: flex; align-items: center; }
+    main { display: grid; grid-template-columns: minmax(365px, 0.83fr) minmax(0, 1.5fr); gap: clamp(32px, 5vw, 88px); align-items: center; padding-block: clamp(60px, 10vh, 150px); }
+    .intro { max-width: 37ch; margin: 16px 0 34px; color: #465850; font-size: 18px; line-height: 1.55; text-wrap: pretty; }
+    .downloads { border-top: 1px solid #cfdad1; }
+    .download-row { justify-content: space-between; gap: 14px; padding: 19px 0; border-bottom: 1px solid #cfdad1; }
+    h2 { font-size: 17px; font-weight: 620; }
+    .download-row p, figcaption { color: #51645a; font-size: 13px; font-variant-numeric: tabular-nums; }
+    .download { flex-shrink: 0; gap: 8px; min-height: 44px; padding-inline: 14px; border-radius: 7px; background: #245c46; color: white; font-size: 14px; font-weight: 600; text-decoration: none; }
+    .download:hover { background: #16432f; color: white; text-decoration: none; }
+    .download svg { width: 16px; height: 16px; }
+    #macos-download { background: transparent; color: #245c46; border: 1px solid #abbeb2; }
+    #macos-download:hover { background: #e9f1eb; }
+    .linux-links { display: grid; grid-template-columns: auto auto; gap: 10px 18px; text-align: right; }
+    .linux-links a { font-size: 14px; font-weight: 500; }
+    .release-links { margin-top: 22px; flex-wrap: wrap; gap: 22px; }
+    .minor-link { font-size: 13px; }
+    video { display: block; width: 100%; height: auto; aspect-ratio: 5 / 3; border-radius: 9px; background: white; box-shadow: 0 14px 44px -14px #183f322e, 0 2px 6px #183f3214; }
+    figcaption { margin-top: 18px; text-align: center; }
+    @media (max-width: 960px) {
+      main { grid-template-columns: 1fr; max-width: 700px; margin: auto; padding-block: 46px; gap: 44px; }
+      .intro { max-width: 48ch; }
+    }
+    @media (max-width: 480px) {
+      .intro { font-size: 17px; }
+      .download-row { align-items: flex-start; flex-direction: column; }
+      .download { width: 100%; justify-content: center; }
+      .linux-links { text-align: left; gap: 14px 20px; }
+    }
   </style>
 </head>
 <body>
   <div class="shell">
     <header>
-      <a class="brand" href="./" aria-label="omniNote home"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M4 4.5h6.2c1.1 0 2.1.35 2.8 1.1.7-.75 1.7-1.1 2.8-1.1H20v15h-4.2c-1.1 0-2.1.35-2.8 1.1-.7-.75-1.7-1.1-2.8-1.1H4v-15Z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="M12 5.6v14" stroke="currentColor" stroke-width="1.7"/></svg>omniNote</a>
-      <nav class="header-links" aria-label="Site"><a class="header-link" href="extensions/">Extensions</a><a class="header-link" href="https://github.com/SourCream206/omniNote">GitHub ↗</a></nav>
+      <a class="brand" href="./" aria-label="omniNote home"><img width="26" height="26" src="icon.png" alt="">omniNote</a>
+      <nav aria-label="Site"><a href="extensions/">Extensions</a><a href="https://github.com/SourCream206/omniNote">GitHub</a></nav>
     </header>
     <main>
-      <h1>Download omniNote</h1>
-      <p class="intro">A local notebook for text, documents, and handwriting on an infinite canvas.</p>
-      <section class="downloads" aria-label="Installers">
-        <div class="download-row">
-          <div><h2>Windows installer</h2><p id="version-label">Checking latest release…</p></div>
-          <a id="download-link" class="download" href="https://github.com/SourCream206/omniNote/releases/latest"><svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 3v12m0 0 4-4m-4 4-4-4M4 18v3h16v-3" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg><span id="download-label">View Windows download</span></a>
-        </div>
-        <div class="download-row" id="macos-row" hidden>
-          <div><h2>macOS preview</h2><p id="macos-version">Apple Silicon + Intel · first launch may need approval</p></div>
-          <a id="macos-download" class="download" href="#" hidden>Download .dmg</a>
-        </div>
-        <div class="download-row" id="linux-row" hidden>
-          <div><h2>Linux</h2><p id="linux-version">x86_64</p></div>
-          <div class="linux-links">
-            <a id="linux-deb" href="#" hidden aria-label="Download for Ubuntu or Debian">Ubuntu / Debian</a>
-            <a id="linux-rpm" href="#" hidden aria-label="Download for Fedora or openSUSE">Fedora / openSUSE</a>
-            <a id="linux-arch" href="#" hidden aria-label="Download for Arch Linux">Arch</a>
-            <a id="linux-portable" href="#" hidden aria-label="Download portable Linux AppImage">Portable</a>
+      <div>
+        <h1>omniNote</h1>
+        <p class="intro">Write by hand, type notes and annotate PDFs in one notebook that stays on your computer.</p>
+        <section class="downloads" aria-label="Installers">
+          <div class="download-row">
+            <div><h2 id="platform">Desktop</h2><p id="version-label">Windows, macOS and Linux</p></div>
+            <a id="download-link" class="download" href="https://github.com/SourCream206/omniNote/releases/latest"><svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 3v12m0 0 4-4m-4 4-4-4M4 18v3h16v-3" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg><span id="download-label">View all downloads</span></a>
           </div>
-        </div>
-      </section>
-      <div class="release-links"><a class="minor-link" href="https://github.com/SourCream206/omniNote/releases/latest">Release notes ↗</a><a class="minor-link" href="https://github.com/SourCream206/omniNote/releases">Previous versions ↗</a></div>
+          <div class="download-row" id="macos-row" hidden>
+            <div><h2>macOS preview</h2><p>Apple Silicon + Intel &middot; <a href="https://github.com/SourCream206/omniNote/blob/main/docs/USER_GUIDE.md#install-and-update">First launch</a></p></div>
+            <a id="macos-download" class="download" href="#" hidden>Download DMG</a>
+          </div>
+          <div class="download-row" id="linux-row" hidden>
+            <div><h2>Linux</h2><p>x86_64</p></div>
+            <div class="linux-links">
+              <a id="linux-deb" href="#" hidden aria-label="Download for Ubuntu or Debian">Ubuntu / Debian</a>
+              <a id="linux-rpm" href="#" hidden aria-label="Download for Fedora or openSUSE">Fedora / openSUSE</a>
+              <a id="linux-arch" href="#" hidden aria-label="Download for Arch Linux">Arch</a>
+              <a id="linux-portable" href="#" hidden aria-label="Download portable Linux AppImage">AppImage</a>
+            </div>
+          </div>
+        </section>
+        <div class="release-links"><a class="minor-link" href="https://github.com/SourCream206/omniNote/releases/latest">Release notes</a><a class="minor-link" href="https://github.com/SourCream206/omniNote/releases">Previous versions</a></div>
+      </div>
+      <figure id="demo">
+        <video controls playsinline preload="metadata" width="1440" height="864" poster="preview.png" src="demo.mp4" aria-label="Drawing a wave, pointing to a crest and highlighting how frequency changes with pitch">
+          <a href="demo.mp4">Watch the demo</a>
+        </video>
+        <figcaption>Pen and highlighter demo &middot; 10 seconds</figcaption>
+      </figure>
     </main>
   </div>
   <script>
@@ -79,15 +87,15 @@
         const installer = release.assets.find((asset) =>
           (/^omniNote-Setup-\d+\.\d+\.\d+\.exe$/.test(asset.name) || /^omniNote_\d+\.\d+\.\d+_x64-setup\.exe$/.test(asset.name)) && asset.name.includes(version));
         if (installer) {
+          document.getElementById('platform').textContent = 'Windows';
           document.getElementById('download-link').href = installer.browser_download_url;
           document.getElementById('download-label').textContent = 'Download for Windows';
-          document.getElementById('version-label').textContent = `Version ${version} · .exe`;
+          document.getElementById('version-label').textContent = `v${version} · x64`;
         }
         const macos = release.assets.find((asset) => /^omniNote.*\.dmg$/i.test(asset.name) && asset.name.includes(version));
         if (macos) {
           document.getElementById('macos-download').href = macos.browser_download_url;
           document.getElementById('macos-download').hidden = false;
-          document.getElementById('macos-version').textContent = `Version ${version} · Apple Silicon + Intel · first launch may need approval`;
           document.getElementById('macos-row').hidden = false;
         }
         const linuxAssets = [
@@ -104,11 +112,10 @@
           hasLinux = true;
         }
         if (hasLinux) {
-          document.getElementById('linux-version').textContent = `Version ${version} · x86_64`;
           document.getElementById('linux-row').hidden = false;
         }
       })
-      .catch(() => { document.getElementById('version-label').textContent = 'See the latest release on GitHub'; });
+      .catch(() => { /* Keep the direct link to GitHub Releases. */ });
   </script>
 </body>
 </html>

@@ -1,15 +1,15 @@
 export type NodeKind = 'notebook' | 'folder' | 'section' | 'page';
 export type FolderIcon = 'default' | 'docs' | 'download';
-export type CanvasTool = 'select' | 'text' | 'pen' | 'highlighter' | 'eraser' | 'lasso' | 'hand';
+export type CanvasTool = 'select' | 'text' | 'pen' | 'handwriting' | 'highlighter' | 'eraser' | 'lasso' | 'hand';
 export interface TreeNode { id: string; parent_id: string | null; kind: NodeKind; title: string; order_index: number; created_at: string; updated_at: string; folder_icon: FolderIcon; folder_color: string }
-export type PaperStyle = 'blank' | 'dots' | 'grid' | 'lines';
+export type PaperStyle = 'blank' | 'dots' | 'grid' | 'lines' | 'a4';
 export interface PageRow { id: string; camera_x: number; camera_y: number; camera_zoom: number; paper_style: PaperStyle; paper_color: string }
 export interface Asset { id: string; relative_path: string; original_name: string; mime_type: string; sha256: string; size: number; updated_at: string }
 export interface InkPoint { x: number; y: number; pressure: number; tiltX: number; tiltY: number; timestamp: number }
 export interface InkPayload { points: InkPoint[]; width: number; color: string; highlighter: boolean; brush?: 'round'; inputZoom?: number }
 export type InkSearchStroke = [x: number, y: number][];
 export interface CanvasBounds { x: number; y: number; width: number; height: number }
-export interface InkSearchLine { text: string; bounds: CanvasBounds }
+export interface InkSearchLine { text: string; bounds: CanvasBounds; strokeIndices?: number[] }
 export type ObjectPayload =
   | { doc: unknown; appearance?: { color: string | null; opacity: number } }
   | InkPayload

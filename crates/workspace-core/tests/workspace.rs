@@ -12,6 +12,8 @@ fn page_state_round_trips_ink_and_camera() {
     let stroke = serde_json::json!({"id":"stroke-1","page_id":page.id.to_string(),"type":"ink","payload":{"points":[{"x":1,"y":2}]}});
     workspace.save_page(page.id, &[stroke.clone()], 12.0, -9.0, 1.5).unwrap();
     workspace.set_page_style(page.id, "grid").unwrap();
+    workspace.set_page_style(page.id, "a4").unwrap();
+    assert!(workspace.set_page_style(page.id, "unknown").is_err());
     workspace.set_page_color(page.id, "#183450").unwrap();
     assert!(workspace.set_page_color(page.id, "red").is_err());
     assert!(workspace.save_page(page.id, &[serde_json::json!({"page_id":"another-page"})], 0.0, 0.0, 1.0).is_err());
@@ -21,7 +23,7 @@ fn page_state_round_trips_ink_and_camera() {
     assert_eq!(pages.len(), 1);
     assert_eq!(pages[0].objects, vec![stroke]);
     assert_eq!(pages[0].camera_x, 12.0);
-    assert_eq!(pages[0].paper_style, "grid");
+    assert_eq!(pages[0].paper_style, "a4");
     assert_eq!(pages[0].paper_color, "#183450");
 }
 

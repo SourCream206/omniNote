@@ -414,6 +414,11 @@ export function roundInkPath(points: readonly InkPoint[], width: number, inputZo
   return new RoundInkPath(width, inputZoom).update(points);
 }
 
+export function strokePath(payload: InkPayload) {
+  const width = payload.highlighter ? payload.width * 3.5 : payload.width;
+  return payload.brush === 'round' ? roundInkPath(payload.points, width, payload.inputZoom) : inkPath(payload.points, width);
+}
+
 function segmentDistance(x: number, y: number, a: InkPoint, b: InkPoint) {
   const dx = b.x - a.x;
   const dy = b.y - a.y;
@@ -423,15 +428,22 @@ function segmentDistance(x: number, y: number, a: InkPoint, b: InkPoint) {
 }
 
 export function eraseInk(objects: CanvasObject[], x: number, y: number, radius: number, partial: boolean): CanvasObject[] {
-  const result: CanvasObject[] = [];
-  for (const object of objects) {
-    if (object.type !== 'ink') { result.push(object); continue; }
+  let result: CanvasObject[] | undefined;
+  for (let i = 0; i < objects.length; i++) {
+    const object = objects[i];
+    if (object.type !== 'ink') { result?.push(object); continue; }
     const payload = object.payload as InkPayload;
     const localX = x - object.x;
     const localY = y - object.y;
+    const reach = radius + payload.width / 2;
+    if (localX < -reach || localY < -reach || localX > object.width + reach || localY > object.height + reach) {
+      result?.push(object);
+      continue;
+    }
     const points = payload.points;
     const hit = points.some((point, index) => (index ? segmentDistance(localX, localY, points[index - 1], point) : Math.hypot(localX - point.x, localY - point.y)) < radius + payload.width / 2);
-    if (!hit) { result.push(object); continue; }
+    if (!hit) { result?.push(object); continue; }
+    result ??= objects.slice(0, i);
     if (!partial) continue;
     let run: InkPoint[] = [];
     const segments: InkPoint[][] = [];
@@ -445,9 +457,9 @@ export function eraseInk(objects: CanvasObject[], x: number, y: number, radius: 
       } else run.push(point);
     }
     if (run.length > 1) segments.push(run);
-    segments.forEach((part, index) => result.push({ ...object, id: index ? crypto.randomUUID() : object.id, payload: { ...payload, points: part } }));
+    segments.forEach((part, index) => result!.push({ ...object, id: index ? crypto.randomUUID() : object.id, payload: { ...payload, points: part } }));
   }
-  return result;
+  return result ?? objects;
 }
 
 export function pointInPolygon(point: { x: number; y: number }, polygon: { x: number; y: number }[]) {

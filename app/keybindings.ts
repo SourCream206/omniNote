@@ -6,6 +6,7 @@ export const keybindingCommands = [
   { id: 'page.new', label: 'New page', group: 'Workspace' },
   { id: 'search.tab', label: 'Search current tab', group: 'Search' },
   { id: 'search.notebook', label: 'Search notebook', group: 'Search' },
+  { id: 'edit.selectAll', label: 'Select all on page', group: 'Edit' },
   { id: 'edit.copy', label: 'Copy selected objects', group: 'Edit' },
   { id: 'edit.paste', label: 'Paste on page', group: 'Edit' },
   { id: 'tool.select', label: 'Select', group: 'Tools' },
@@ -22,7 +23,7 @@ export type Keybindings = Record<KeybindingCommand, string>;
 export const DEFAULT_BINDINGS: Keybindings = {
   'tab.open': 'Mod+T', 'tab.close': 'Mod+W', 'page.new': 'Mod+N',
   'search.tab': 'Mod+F', 'search.notebook': 'Mod+Shift+F',
-  'edit.copy': 'Mod+C', 'edit.paste': 'Mod+V',
+  'edit.selectAll': 'Mod+A', 'edit.copy': 'Mod+C', 'edit.paste': 'Mod+V',
   'tool.select': 'V', 'tool.text': 'T', 'tool.pen': 'P',
   'tool.highlighter': 'H', 'tool.eraser': 'E', 'tool.lasso': 'L', 'tool.hand': 'G',
 };

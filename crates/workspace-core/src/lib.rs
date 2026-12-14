@@ -461,7 +461,7 @@ impl Workspace {
     }
 
     pub fn set_page_style(&self, page_id: Uuid, style: &str) -> Result<(), WorkspaceError> {
-        if !matches!(style, "blank" | "dots" | "grid" | "lines") { return Err(WorkspaceError::InvalidManifest); }
+        if !matches!(style, "blank" | "dots" | "grid" | "lines" | "a4") { return Err(WorkspaceError::InvalidManifest); }
         let changed = self.connection.execute("UPDATE page_state SET paper_style = ?2 WHERE id = ?1", params![page_id.to_string(), style])?;
         if changed == 0 { return Err(WorkspaceError::InvalidParent); }
         Ok(())
