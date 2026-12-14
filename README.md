@@ -4,9 +4,9 @@
 
 Write by hand, type notes and annotate documents on an infinite canvas. Your notebooks stay on your device. No account required.
 
-[![A physics notebook in omniNote with vector ink, a wave diagram and a sticky note](marketplace/preview.png)](https://sourcream206.github.io/omniNote/#demo)
+![Drawing a wave, converting handwritten notes to text, dropping a chart onto the canvas and printing the lesson on A4](docs/demo.gif)
 
-[Watch the 10-second demo](https://sourcream206.github.io/omniNote/#demo) · [Desktop guide](docs/USER_GUIDE.md) · [Latest release](https://github.com/SourCream206/omniNote/releases/latest)
+[Desktop guide](docs/USER_GUIDE.md) · [Latest release](https://github.com/SourCream206/omniNote/releases/latest)
 
 ## In the notebook
 
